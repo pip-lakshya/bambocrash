@@ -1,238 +1,478 @@
 import * as THREE from 'three';
 import { input } from './Input.js';
+import { getSkinConfig } from './skins.js';
+import { getPBRTextures } from './Textures.js';
 
 export function createDroneMesh(skin = 'drone') {
+    const pbr = getPBRTextures();
     const mesh = new THREE.Group();
+    const visualGroup = new THREE.Group();
+    mesh.add(visualGroup);
+
     const rotors = [];
-    
+    const wings = [];
+    const thrusters = [];
+
     if (skin === 'bamboo') {
-        const goldMat = new THREE.MeshStandardMaterial({ color: 0xd4af37, metalness: 0.6, roughness: 0.4 });
-        
-        const baseGeo = new THREE.SphereGeometry(1, 16, 16, 0, Math.PI * 2, 0, Math.PI/2);
-        const base = new THREE.Mesh(baseGeo, goldMat);
-        mesh.add(base);
-        
-        const stickGeo = new THREE.CylinderGeometry(0.2, 0.2, 3);
-        const stick = new THREE.Mesh(stickGeo, goldMat);
-        stick.position.y = 1.5;
-        mesh.add(stick);
-        
-        const headGeo = new THREE.CylinderGeometry(0.5, 0.5, 0.4);
-        const head = new THREE.Mesh(headGeo, goldMat);
-        head.position.y = 3;
-        mesh.add(head);
-        
-        const rotorGeo = new THREE.CylinderGeometry(2.5, 2.5, 0.05, 32);
-        const rotorMat = new THREE.MeshStandardMaterial({ color: 0xcccccc, transparent: true, opacity: 0.4 });
-        const rotor = new THREE.Mesh(rotorGeo, rotorMat);
-        rotor.position.y = 3.1;
-        
-        const stripeGeo = new THREE.BoxGeometry(4.8, 0.06, 0.2);
-        const stripeMat = new THREE.MeshStandardMaterial({ color: 0x333333, transparent: true, opacity: 0.5 });
-        const stripe1 = new THREE.Mesh(stripeGeo, stripeMat);
-        const stripe2 = new THREE.Mesh(stripeGeo, stripeMat);
-        stripe2.rotation.y = Math.PI / 2;
-        rotor.add(stripe1);
-        rotor.add(stripe2);
-        
-        mesh.add(rotor);
+        const bambooMat = new THREE.MeshStandardMaterial({
+            map: pbr.bamboo.map,
+            normalMap: pbr.bamboo.normalMap,
+            roughnessMap: pbr.bamboo.roughnessMap,
+            color: 0xaad97a,
+            roughness: 0.55
+        });
+        const woodBladeMat = new THREE.MeshStandardMaterial({
+            map: pbr.wood.map,
+            normalMap: pbr.wood.normalMap,
+            roughnessMap: pbr.wood.roughnessMap,
+            color: 0xdfb27c,
+            roughness: 0.65
+        });
+        const ropeMat = new THREE.MeshStandardMaterial({ color: 0xc2934e, roughness: 0.92 });
+        const goldMat = new THREE.MeshStandardMaterial({ color: 0xefc958, metalness: 0.72, roughness: 0.28 });
+        const neonMat = new THREE.MeshBasicMaterial({ color: 0x55ff88 });
+
+        // Carved bamboo dome base
+        const base = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.38, 0.9, 10), bambooMat);
+        base.castShadow = true;
+        visualGroup.add(base);
+
+        // Glowing jade rim ring
+        const trim = new THREE.Mesh(new THREE.TorusGeometry(1.22, 0.11, 6, 18).rotateX(Math.PI / 2), neonMat);
+        trim.position.y = -0.22;
+        visualGroup.add(trim);
+
+        // Textured bamboo shaft
+        const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.25, 3.0, 8), bambooMat);
+        stick.position.y = 1.6;
+        visualGroup.add(stick);
+
+        // Rope binding wraps around the shaft
+        [0.8, 1.0, 2.55, 2.75].forEach(ry => {
+            const rope = new THREE.Mesh(new THREE.TorusGeometry(0.29, 0.06, 6, 14).rotateX(Math.PI / 2), ropeMat);
+            rope.position.y = ry;
+            visualGroup.add(rope);
+        });
+
+        // Brass rotor hub
+        const head = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.48, 0.48, 10), goldMat);
+        head.position.y = 3.1;
+        visualGroup.add(head);
+
+        // Twin carved wooden blades + soft blurred spin disc
+        const rotor = new THREE.Group();
+        rotor.position.y = 3.38;
+        const b1 = new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.09, 0.48), woodBladeMat);
+        const b2 = new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.09, 0.48), woodBladeMat);
+        b2.rotation.y = Math.PI / 2;
+        rotor.add(b1, b2);
+        const blurDisc = new THREE.Mesh(
+            new THREE.CylinderGeometry(2.9, 2.9, 0.03, 24),
+            new THREE.MeshBasicMaterial({ color: 0xffe4aa, transparent: true, opacity: 0.22 })
+        );
+        rotor.add(blurDisc);
+        visualGroup.add(rotor);
         rotors.push(rotor);
-        
-        const frontMarkerGeo = new THREE.BoxGeometry(0.4, 0.4, 0.4);
-        const frontMarkerMat = new THREE.MeshStandardMaterial({ color: 0xff3333 });
-        const frontMarker = new THREE.Mesh(frontMarkerGeo, frontMarkerMat);
-        frontMarker.position.set(0, 0.5, -1);
-        mesh.add(frontMarker);
-        
+
+        // Forward neon visor
+        const visor = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.26, 0.28), neonMat);
+        visor.position.set(0, 0.16, -1.16);
+        visualGroup.add(visor);
+
+        const thr = new THREE.Mesh(new THREE.ConeGeometry(0.35, 1.35, 6).rotateX(Math.PI / 2),
+            new THREE.MeshBasicMaterial({ color: 0xffd75e, transparent: true, opacity: 0.85 }));
+        thr.position.set(0, -0.08, 1.65);
+        visualGroup.add(thr);
+        thrusters.push(thr);
+
     } else if (skin === 'bat') {
-        const purpleMat = new THREE.MeshStandardMaterial({ color: 0x4b0082, metalness: 0.5, roughness: 0.5 });
-        const goldMat = new THREE.MeshStandardMaterial({ color: 0xd4af37, metalness: 0.8, roughness: 0.2 });
-        const blackMat = new THREE.MeshStandardMaterial({ color: 0x111111 });
-        
-        const bodyGeo = new THREE.CylinderGeometry(0.5, 0.8, 3, 16);
-        const body = new THREE.Mesh(bodyGeo, purpleMat);
-        body.rotation.x = Math.PI / 2;
+        const furMat = new THREE.MeshStandardMaterial({
+            map: pbr.stone.map,
+            roughnessMap: pbr.stone.roughnessMap,
+            color: 0x5c268e,
+            roughness: 0.88,
+            metalness: 0.12
+        });
+        const membraneMat = new THREE.MeshStandardMaterial({
+            color: 0x451672,
+            roughness: 0.62,
+            metalness: 0.22,
+            transparent: true,
+            opacity: 0.92,
+            side: THREE.DoubleSide
+        });
+        const goldMat = new THREE.MeshStandardMaterial({ color: 0xefc958, metalness: 0.85, roughness: 0.22 });
+        const neonMat = new THREE.MeshBasicMaterial({ color: 0xd966ff });
+
+        // Furred torso & chest ruff
+        const body = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.92, 3.2, 10).rotateX(Math.PI / 2), furMat);
         body.castShadow = true;
-        mesh.add(body);
-        
-        const headGeo = new THREE.SphereGeometry(0.7, 16, 16);
-        const head = new THREE.Mesh(headGeo, blackMat);
-        head.position.set(0, 0.2, -1.8);
-        mesh.add(head);
-        
-        const earGeo = new THREE.ConeGeometry(0.2, 0.6, 8);
+        visualGroup.add(body);
+
+        const chestRuff = new THREE.Mesh(new THREE.DodecahedronGeometry(0.85, 0), furMat);
+        chestRuff.position.set(0, 0.05, -0.95);
+        visualGroup.add(chestRuff);
+
+        const head = new THREE.Mesh(new THREE.DodecahedronGeometry(0.76, 0), furMat);
+        head.position.set(0, 0.26, -1.85);
+        visualGroup.add(head);
+
+        // Glowing eyes
+        const eyeGeo = new THREE.SphereGeometry(0.14, 8, 8);
+        const eyeL = new THREE.Mesh(eyeGeo, neonMat);
+        eyeL.position.set(-0.28, 0.36, -2.42);
+        const eyeR = new THREE.Mesh(eyeGeo, neonMat);
+        eyeR.position.set(0.28, 0.36, -2.42);
+        visualGroup.add(eyeL, eyeR);
+
+        // Royal gold-rimmed ears
+        const earGeo = new THREE.ConeGeometry(0.24, 0.85, 5);
         const ear1 = new THREE.Mesh(earGeo, goldMat);
-        ear1.position.set(0.4, 0.8, -1.8);
-        ear1.rotation.z = -0.3;
+        ear1.position.set(0.42, 0.98, -1.8);
+        ear1.rotation.z = -0.28;
         const ear2 = new THREE.Mesh(earGeo, goldMat);
-        ear2.position.set(-0.4, 0.8, -1.8);
-        ear2.rotation.z = 0.3;
-        mesh.add(ear1);
-        mesh.add(ear2);
-        
-        const wingGeo1 = new THREE.BoxGeometry(3, 0.1, 1.5);
-        wingGeo1.translate(1.5, 0, 0);
-        const wing1 = new THREE.Mesh(wingGeo1, purpleMat);
-        wing1.position.set(0.4, 0, 0);
-        
-        const wingGeo2 = new THREE.BoxGeometry(3, 0.1, 1.5);
-        wingGeo2.translate(-1.5, 0, 0);
-        const wing2 = new THREE.Mesh(wingGeo2, purpleMat);
-        wing2.position.set(-0.4, 0, 0);
-        
-        mesh.add(wing1);
-        mesh.add(wing2);
-        
-        mesh.userData.wings = [wing1, wing2];
+        ear2.position.set(-0.42, 0.98, -1.8);
+        ear2.rotation.z = 0.28;
+        visualGroup.add(ear1, ear2);
+
+        // Flapping sculpted membrane wings with glowing bone edge
+        const buildWing = (side) => {
+            const wGroup = new THREE.Group();
+            wGroup.position.set(side * 0.45, 0.06, 0);
+            const membrane = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.07, 1.9), membraneMat);
+            membrane.position.set(side * 1.8, 0, 0.12);
+            const bone = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 3.8, 6).rotateZ(Math.PI / 2), goldMat);
+            bone.position.set(side * 1.85, 0.04, -0.82);
+            const trim = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.09, 0.14), neonMat);
+            trim.position.set(side * 1.8, 0.02, -0.78);
+            const tip = new THREE.Mesh(new THREE.ConeGeometry(0.7, 1.25, 4).rotateZ(side * -Math.PI / 2), goldMat);
+            tip.position.set(side * 3.85, 0, 0.12);
+            wGroup.add(membrane, bone, trim, tip);
+            return wGroup;
+        };
+
+        const wing1 = buildWing(1);
+        const wing2 = buildWing(-1);
+        visualGroup.add(wing1, wing2);
+        wings.push(wing1, wing2);
+
+        const thr = new THREE.Mesh(new THREE.ConeGeometry(0.32, 1.7, 6).rotateX(Math.PI / 2),
+            new THREE.MeshBasicMaterial({ color: 0xc055ff, transparent: true, opacity: 0.85 }));
+        thr.position.set(0, 0, 2.2);
+        visualGroup.add(thr);
+        thrusters.push(thr);
 
     } else if (skin === 'jet') {
-        const hullMat = new THREE.MeshStandardMaterial({ color: 0x4a5320, roughness: 0.8 }); 
-        const blackMat = new THREE.MeshStandardMaterial({ color: 0x222222 });
-        const accentMat = new THREE.MeshStandardMaterial({ color: 0x888888 });
-        
-        // Main fuselage
-        const fuseGeo = new THREE.BoxGeometry(1.2, 0.6, 5);
-        const fuselage = new THREE.Mesh(fuseGeo, hullMat);
-        mesh.add(fuselage);
-        
-        // Nose (cone)
-        const noseGeo = new THREE.ConeGeometry(0.6, 1.5, 4);
-        const nose = new THREE.Mesh(noseGeo, accentMat);
-        nose.rotation.x = -Math.PI / 2;
-        nose.rotation.y = Math.PI / 4;
-        nose.position.z = -3.25;
-        mesh.add(nose);
-        
-        // Delta Wings (larger box)
-        const wingGeo = new THREE.BoxGeometry(6, 0.2, 3);
-        const jetWings = new THREE.Mesh(wingGeo, hullMat);
-        jetWings.position.z = 0.5;
-        mesh.add(jetWings);
-        
-        // Tail fins
-        const tailGeo = new THREE.BoxGeometry(0.2, 1.2, 1);
-        const tail1 = new THREE.Mesh(tailGeo, blackMat);
-        tail1.position.set(0.4, 0.6, 2);
-        tail1.rotation.z = -0.2;
-        const tail2 = new THREE.Mesh(tailGeo, blackMat);
-        tail2.position.set(-0.4, 0.6, 2);
-        tail2.rotation.z = 0.2;
-        mesh.add(tail1);
-        mesh.add(tail2);
-        
-        // Rotors embedded within the wings
-        const rotorGeo = new THREE.CylinderGeometry(0.9, 0.9, 0.1, 16);
-        const rotorMat = new THREE.MeshStandardMaterial({ color: 0x111111, transparent: true, opacity: 0.8 });
-        
-        const positions = [
-            [2.0, 0.3, -0.2], [-2.0, 0.3, -0.2],
-            [2.0, 0.3, 1.5], [-2.0, 0.3, 1.5]
-        ];
-        
-        positions.forEach((pos, idx) => {
-            const rMat = (idx < 2) ? new THREE.MeshStandardMaterial({ color: 0x22ff22, transparent: true, opacity: 0.7 }) : new THREE.MeshStandardMaterial({ color: 0xff2222, transparent: true, opacity: 0.7 });
-            const rotor = new THREE.Mesh(rotorGeo, rMat);
+        const panelMat = new THREE.MeshStandardMaterial({
+            map: pbr.metal.map,
+            normalMap: pbr.metal.normalMap,
+            roughnessMap: pbr.metal.roughnessMap,
+            color: 0x70809c,
+            metalness: 0.78,
+            roughness: 0.3
+        });
+        const accentMat = new THREE.MeshStandardMaterial({ color: 0xffb347, metalness: 0.55, roughness: 0.32 });
+        const glassMat = new THREE.MeshStandardMaterial({
+            color: 0x22d3ee,
+            emissive: 0x0ea5e9,
+            emissiveIntensity: 0.55,
+            roughness: 0.08,
+            metalness: 0.9,
+            transparent: true,
+            opacity: 0.86
+        });
+        const neonMat = new THREE.MeshBasicMaterial({ color: 0xff6622 });
+
+        const fuselage = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.65, 5.2), panelMat);
+        fuselage.castShadow = true;
+        visualGroup.add(fuselage);
+
+        // Glass cockpit canopy
+        const canopy = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.5, 1.9), glassMat);
+        canopy.position.set(0, 0.44, -0.85);
+        visualGroup.add(canopy);
+
+        const nose = new THREE.Mesh(new THREE.ConeGeometry(0.7, 1.9, 6).rotateX(-Math.PI / 2), accentMat);
+        nose.position.z = -3.45;
+        visualGroup.add(nose);
+
+        const wing = new THREE.Mesh(new THREE.BoxGeometry(6.3, 0.18, 2.6), panelMat);
+        wing.position.z = 0.55;
+        wing.castShadow = true;
+        visualGroup.add(wing);
+
+        [-3.15, 3.15].forEach(x => {
+            const strip = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.22, 2.4), neonMat);
+            strip.position.set(x, 0.06, 0.55);
+            visualGroup.add(strip);
+        });
+
+        const tailGeo = new THREE.BoxGeometry(0.2, 1.45, 1.3);
+        const tail1 = new THREE.Mesh(tailGeo, accentMat);
+        tail1.position.set(0.56, 0.74, 2.0);
+        tail1.rotation.z = -0.28;
+        const tail2 = new THREE.Mesh(tailGeo, accentMat);
+        tail2.position.set(-0.56, 0.74, 2.0);
+        tail2.rotation.z = 0.28;
+        visualGroup.add(tail1, tail2);
+
+        const rotorGeo = new THREE.CylinderGeometry(0.76, 0.76, 0.06, 14);
+        [[1.9, 0.2, 0.2], [-1.9, 0.2, 0.2]].forEach(pos => {
+            const rotor = new THREE.Mesh(rotorGeo, new THREE.MeshBasicMaterial({ color: 0xffaa33, transparent: true, opacity: 0.48 }));
             rotor.position.set(pos[0], pos[1], pos[2]);
-            mesh.add(rotor);
+            visualGroup.add(rotor);
             rotors.push(rotor);
         });
-        
+
+        // Twin afterburner cones
+        [-0.36, 0.36].forEach(x => {
+            const thr = new THREE.Mesh(new THREE.ConeGeometry(0.35, 2.3, 8).rotateX(Math.PI / 2),
+                new THREE.MeshBasicMaterial({ color: 0xff6622, transparent: true, opacity: 0.92 }));
+            thr.position.set(x, 0, 3.5);
+            visualGroup.add(thr);
+            thrusters.push(thr);
+        });
+
     } else {
-        const bodyGeo = new THREE.BoxGeometry(2, 0.5, 2);
-        const bodyMat = new THREE.MeshStandardMaterial({ color: 0x333333 });
-        const body = new THREE.Mesh(bodyGeo, bodyMat);
-        body.castShadow = true;
-        mesh.add(body);
-        
-        const frontGeo = new THREE.BoxGeometry(0.5, 0.6, 2.2);
-        const frontMat = new THREE.MeshStandardMaterial({ color: 0xff3333 });
-        const front = new THREE.Mesh(frontGeo, frontMat);
-        mesh.add(front);
-        
-        const rotorGeo = new THREE.CylinderGeometry(0.8, 0.8, 0.1, 16);
-        const rotorMat = new THREE.MeshStandardMaterial({ color: 0x999999, transparent: true, opacity: 0.7 });
-        
-        const positions = [
-            [1.2, 0.3, 1.2], [-1.2, 0.3, 1.2],
-            [1.2, 0.3, -1.2], [-1.2, 0.3, -1.2]
-        ];
-        
-        positions.forEach(pos => {
-            const rotor = new THREE.Mesh(rotorGeo, rotorMat);
-            rotor.position.set(pos[0], pos[1], pos[2]);
-            mesh.add(rotor);
-            rotors.push(rotor);
+        // Drone: Carbon fibre body, spinning blurred rotors, glowing LEDs
+        const carbonMat = new THREE.MeshStandardMaterial({
+            map: pbr.carbon.map,
+            normalMap: pbr.carbon.normalMap,
+            roughnessMap: pbr.carbon.roughnessMap,
+            color: 0x5c6680,
+            metalness: 0.65,
+            roughness: 0.38
         });
+        const ledCyan = new THREE.MeshBasicMaterial({ color: 0x00f2fe });
+        const ledRed = new THREE.MeshBasicMaterial({ color: 0xff3366 });
+
+        const body = new THREE.Mesh(new THREE.BoxGeometry(2.05, 0.6, 2.25), carbonMat);
+        body.castShadow = true;
+        visualGroup.add(body);
+
+        const core = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.68, 2.48), ledRed);
+        visualGroup.add(core);
+
+        const canopy = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.26, 0.8), ledCyan);
+        canopy.position.set(0, 0.38, -0.58);
+        visualGroup.add(canopy);
+
+        const armGeo = new THREE.BoxGeometry(3.35, 0.2, 0.26);
+        const arm1 = new THREE.Mesh(armGeo, carbonMat);
+        arm1.rotation.y = Math.PI / 4;
+        const arm2 = new THREE.Mesh(armGeo, carbonMat);
+        arm2.rotation.y = -Math.PI / 4;
+        visualGroup.add(arm1, arm2);
+
+        const rotorGeo = new THREE.CylinderGeometry(0.92, 0.92, 0.04, 16);
+        const bladeGeo = new THREE.BoxGeometry(1.75, 0.05, 0.14);
+        const discMat = new THREE.MeshBasicMaterial({ color: 0x00f2fe, transparent: true, opacity: 0.24 });
+        const bladeMat = new THREE.MeshBasicMaterial({ color: 0xd9f9ff, transparent: true, opacity: 0.78 });
+
+        [[1.25, 0.3, 1.25], [-1.25, 0.3, 1.25], [1.25, 0.3, -1.25], [-1.25, 0.3, -1.25]].forEach(pos => {
+            const rGroup = new THREE.Group();
+            rGroup.position.set(pos[0], pos[1], pos[2]);
+            rGroup.add(new THREE.Mesh(rotorGeo, discMat));
+            rGroup.add(new THREE.Mesh(bladeGeo, bladeMat));
+            visualGroup.add(rGroup);
+            rotors.push(rGroup);
+        });
+
+        const thr = new THREE.Mesh(new THREE.ConeGeometry(0.32, 1.45, 6).rotateX(Math.PI / 2),
+            new THREE.MeshBasicMaterial({ color: 0x00f2fe, transparent: true, opacity: 0.88 }));
+        thr.position.set(0, 0, 1.9);
+        visualGroup.add(thr);
+        thrusters.push(thr);
     }
-    
-    mesh.scale.set(1.5, 1.5, 1.5);
-    return { mesh, rotors, wings: mesh.userData.wings || [] };
+
+    // Blade shield rings (Bamboo Copter special)
+    const shieldRing = new THREE.Group();
+    const sMat = new THREE.MeshBasicMaterial({ color: 0x55ff88, transparent: true, opacity: 0.78, blending: THREE.AdditiveBlending });
+    shieldRing.add(new THREE.Mesh(new THREE.TorusGeometry(4.2, 0.18, 6, 24).rotateX(Math.PI / 2), sMat));
+    shieldRing.add(new THREE.Mesh(new THREE.TorusGeometry(3.2, 0.14, 6, 20).rotateY(Math.PI / 2), sMat));
+    shieldRing.visible = false;
+    mesh.add(shieldRing);
+
+    mesh.scale.set(1.4, 1.4, 1.4);
+    return { mesh, visualGroup, rotors, wings, thrusters, shieldRing };
 }
 
 export class Drone {
     constructor(scene, skin = 'drone') {
         this.scene = scene;
-        
+        this.skin = skin;
+        this.config = getSkinConfig(skin);
+
         const graphics = createDroneMesh(skin);
         this.mesh = graphics.mesh;
+        this.visualGroup = graphics.visualGroup;
         this.rotors = graphics.rotors;
         this.wings = graphics.wings;
-        this.skin = skin;
+        this.thrusters = graphics.thrusters;
+        this.shieldRing = graphics.shieldRing;
 
         this.scene.add(this.mesh);
-        
+
         this.velocity = new THREE.Vector3();
-        this.speed = 40; 
-        this.turnSpeed = 2.0; 
-        
-        this.health = 100;
+        this.speed = this.config.speed;
+        this.baseSpeed = this.config.speed;
+        this.boostSpeed = this.config.boostSpeed;
+        this.turnSpeed = this.config.turnSpeed;
+
+        this.maxHealth = this.config.maxHealth;
+        this.health = this.maxHealth;
+        this.energy = 100;
+        this.maxEnergy = 100;
+
+        this.isBoosting = false;
+        this.speedBuffTime = 0;
+        this.windBoostTime = 0;
+        this.windDir = new THREE.Vector3();
+
+        this.specialCooldown = 0;
+        this.shieldTime = 0;
+        this.stealthTime = 0;
+        this.stunTime = 0;
+        this.damageAnimTime = 0;
+        this.crashingTime = 0;
+
+        this.currentThrustInput = 0;
         this.lastHit = 0;
+        this.bankZ = 0;
+        this.pitchX = 0;
+    }
+
+    applyKnockback(origin, strength = 45, maxDist = 60) {
+        const dir = this.mesh.position.clone().sub(origin);
+        const dist = dir.length();
+        if (dist >= maxDist || dist < 0.01) return;
+        const falloff = 1 - dist / maxDist;
+        dir.normalize();
+        this.velocity.addScaledVector(dir, strength * falloff);
+        this.damageAnimTime = Math.max(this.damageAnimTime, 0.28);
+    }
+
+    triggerDamageAnim() {
+        this.damageAnimTime = 0.28;
+    }
+
+    setStealth(active) {
+        this.visualGroup.traverse(obj => {
+            if (obj.isMesh && obj.material) {
+                if (active) {
+                    if (obj.userData._origOpacity === undefined) {
+                        obj.userData._origOpacity = obj.material.opacity;
+                        obj.userData._origTrans = obj.material.transparent;
+                    }
+                    obj.material.transparent = true;
+                    obj.material.opacity = 0.28;
+                } else if (obj.userData._origOpacity !== undefined) {
+                    obj.material.opacity = obj.userData._origOpacity;
+                    obj.material.transparent = obj.userData._origTrans;
+                }
+            }
+        });
     }
 
     update(dt) {
-        this.rotors.forEach(rotor => {
-            rotor.rotation.y += 20 * dt;
-        });
-        
+        const nowSec = performance.now() / 1000;
+
+        // Spinning rotors & flapping wings
+        const rotorMul = this.isBoosting ? 2.4 : 1.0;
+        this.rotors.forEach(rotor => { rotor.rotation.y += 24 * rotorMul * dt; });
+
         if (this.wings && this.wings.length === 2) {
-            const flapForce = 15;
-            const time = Date.now() / 1000;
-            this.wings[0].rotation.z = Math.sin(time * flapForce) * 0.6;
-            this.wings[1].rotation.z = -Math.sin(time * flapForce) * 0.6;
+            const flapForce = this.isBoosting ? 24 : 15;
+            this.wings[0].rotation.z = Math.sin(nowSec * flapForce) * 0.62;
+            this.wings[1].rotation.z = -Math.sin(nowSec * flapForce) * 0.62;
+        }
+
+        if (this.specialCooldown > 0) this.specialCooldown = Math.max(0, this.specialCooldown - dt);
+        if (this.speedBuffTime > 0) this.speedBuffTime = Math.max(0, this.speedBuffTime - dt);
+        if (this.windBoostTime > 0) this.windBoostTime = Math.max(0, this.windBoostTime - dt);
+        if (this.stunTime > 0) this.stunTime = Math.max(0, this.stunTime - dt);
+        if (this.damageAnimTime > 0) this.damageAnimTime = Math.max(0, this.damageAnimTime - dt);
+
+        if (this.shieldTime > 0) {
+            this.shieldTime = Math.max(0, this.shieldTime - dt);
+            this.shieldRing.visible = true;
+            this.shieldRing.rotation.y += 7 * dt;
+            this.shieldRing.rotation.x += 2.5 * dt;
+        } else {
+            this.shieldRing.visible = false;
+        }
+
+        if (this.stealthTime > 0) {
+            this.stealthTime = Math.max(0, this.stealthTime - dt);
+            this.setStealth(true);
+        } else {
+            this.setStealth(false);
         }
 
         let thrust = -input.joystick.y;
         if (input.isPressed('KeyW')) thrust = 1;
         if (input.isPressed('KeyS')) thrust = -1;
-        
+        this.currentThrustInput = thrust;
+
         let lift = 0;
         if (input.isPressed('ArrowUp') || input.isPressed('Space') || input.mobileButtons.ascend) lift = 1;
         if (input.isPressed('ArrowDown') || input.mobileButtons.descend) lift = -1;
-        
+        if (input.settings?.invertY) lift = -lift;
+
         let turn = input.joystick.x;
         if (input.isPressed('KeyA') || input.isPressed('ArrowLeft')) turn = -1;
         if (input.isPressed('KeyD') || input.isPressed('ArrowRight')) turn = 1;
-        
-        let dYaw = turn * this.turnSpeed * dt;
+
+        const wantBoost = (input.isPressed('ShiftLeft') || input.isPressed('ShiftRight') || input.mobileButtons.boost) && this.stunTime <= 0;
+        if (wantBoost && this.energy > 3) {
+            this.isBoosting = true;
+            this.energy = Math.max(0, this.energy - 34 * dt);
+            if (Math.abs(thrust) < 0.2) thrust = 1;
+            this.currentThrustInput = Math.max(this.currentThrustInput, 1);
+        } else {
+            this.isBoosting = false;
+            this.energy = Math.min(this.maxEnergy, this.energy + 12 * dt);
+        }
+
+        let effectiveSpeed = this.baseSpeed;
+        if (this.isBoosting) effectiveSpeed = this.boostSpeed;
+        if (this.speedBuffTime > 0) effectiveSpeed *= 1.38;
+        if (this.windBoostTime > 0) effectiveSpeed = Math.max(effectiveSpeed, this.boostSpeed * 1.15);
+        if (this.stunTime > 0) effectiveSpeed *= 0.45;
+        this.speed = effectiveSpeed;
+
+        const sens = input.settings?.sensitivity || 1.0;
+        let dYaw = turn * this.turnSpeed * (this.stunTime > 0 ? 0.5 : 1) * dt;
         if (input.mouseDelta.x !== 0) {
-            dYaw += input.mouseDelta.x * 0.002;
+            dYaw += input.mouseDelta.x * 0.0024 * sens;
             input.mouseDelta.x = 0;
         }
         this.mesh.rotation.y -= dYaw;
-        
+
         const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(this.mesh.quaternion);
-        
-        const targetVelocity = forward.clone().multiplyScalar(thrust * this.speed);
-        targetVelocity.y = lift * (this.speed * 0.6);
-        
-        this.velocity.lerp(targetVelocity, 6 * dt);
+        const targetVelocity = forward.clone().multiplyScalar(thrust * effectiveSpeed);
+        targetVelocity.y = lift * (effectiveSpeed * 0.62);
+        if (this.windBoostTime > 0) targetVelocity.addScaledVector(this.windDir, 55);
+
+        const accelFactor = 1 - Math.exp(-this.config.accel * dt);
+        this.velocity.lerp(targetVelocity, accelFactor);
         this.mesh.position.addScaledVector(this.velocity, dt);
 
-        const targetBankX = thrust * 0.3; 
-        this.mesh.children.forEach(child => {
-            if(!this.rotors.includes(child)) {
-                child.rotation.x = THREE.MathUtils.lerp(child.rotation.x, targetBankX, dt * 5);
-            }
+        // Idle hover bob + banking + damage wobble
+        const idleBob = Math.sin(nowSec * 3.1) * 0.12;
+        const dmgWobble = this.damageAnimTime > 0 ? Math.sin(nowSec * 45) * 0.22 : 0;
+        const rotFactor = 1 - Math.exp(-7.5 * dt);
+        const targetPitch = -thrust * 0.24 - lift * 0.14;
+        const targetBank = -turn * 0.48;
+        this.pitchX = THREE.MathUtils.lerp(this.pitchX, targetPitch, rotFactor);
+        this.bankZ = THREE.MathUtils.lerp(this.bankZ, targetBank, rotFactor);
+        this.visualGroup.position.y = idleBob;
+        this.visualGroup.rotation.x = this.pitchX + dmgWobble * 0.5;
+        this.visualGroup.rotation.z = this.bankZ + dmgWobble;
+
+        const thrScale = 0.65 + (this.velocity.length() / this.boostSpeed) * 1.15 + (this.isBoosting ? 0.55 : 0);
+        this.thrusters.forEach(t => {
+            t.scale.set(1, thrScale + Math.sin(performance.now() * 0.05) * 0.12, 1);
         });
     }
 }

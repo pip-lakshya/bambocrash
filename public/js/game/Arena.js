@@ -1,60 +1,632 @@
 import * as THREE from 'three';
+import { getPBRTextures } from './Textures.js';
+
+function seededRandom(seed) {
+    let s = seed % 2147483647;
+    if (s <= 0) s += 2147483646;
+    return function() {
+        s = (s * 16807) % 2147483647;
+        return (s - 1) / 2147483646;
+    };
+}
 
 export class Arena {
     constructor(scene) {
         this.scene = scene;
         this.obstacles = [];
-        this.generate();
-    }
-    
-    checkCollision(droneMesh) {
-        const droneBox = new THREE.Box3().setFromObject(droneMesh);
-        droneBox.expandByScalar(-0.4); // Forgiving hitbox
+        this.destructibles = new Map(); // structId -> { id, mesh, group, hp, maxHp, pos, radius, type, alive, color }
+        this.breakables = [];
+        this.windTunnels = [];
+        this.waterfalls = [];
+        this.clouds = [];
+        this.time = 0;
 
-        for (let obs of this.obstacles) {
-            const obsBox = new THREE.Box3().setFromObject(obs);
-            if (droneBox.intersectsBox(obsBox)) {
+        this.pbr = getPBRTextures();
+        this.rand = seededRandom(42077);
+
+        this.generateSky();
+        this.generateWaterSea();
+        this.generateCity();
+        this.generateClouds();
+    }
+
+    generateSky() {
+        const skyGeo = new THREE.SphereGeometry(720, 32, 24);
+        const skyMat = new THREE.ShaderMaterial({
+            side: THREE.BackSide,
+            depthWrite: false,
+            uniforms: {
+                topColor: { value: new THREE.Color(0x232056) },
+                midColor: { value: new THREE.Color(0x7c4678) },
+                horizonColor: { value: new THREE.Color(0xffaa66) },
+                lowColor: { value: new THREE.Color(0x3b2c5c) },
+                sunDir: { value: new THREE.Vector3(0.45, 0.24, -0.86).normalize() }
+            },
+            vertexShader: `
+                varying vec3 vWorldPos;
+                void main() {
+                    vec4 wp = modelMatrix * vec4(position, 1.0);
+                    vWorldPos = wp.xyz;
+                    gl_Position = projectionMatrix * viewMatrix * wp;
+                }
+            `,
+            fragmentShader: `
+                uniform vec3 topColor;
+                uniform vec3 midColor;
+                uniform vec3 horizonColor;
+                uniform vec3 lowColor;
+                uniform vec3 sunDir;
+                varying vec3 vWorldPos;
+                void main() {
+                    vec3 dir = normalize(vWorldPos);
+                    float h = dir.y;
+                    vec3 col;
+                    if (h >= 0.0) {
+                        vec3 lower = mix(horizonColor, midColor, smoothstep(0.0, 0.3, h));
+                        col = mix(lower, topColor, smoothstep(0.24, 0.85, h));
+                    } else {
+                        col = mix(horizonColor, lowColor, smoothstep(0.0, -0.35, h));
+                    }
+                    // Soft toned-down golden sun disc (no blinding bloom!)
+                    float sunAmt = max(dot(dir, sunDir), 0.0);
+                    col += vec3(1.0, 0.65, 0.3) * pow(sunAmt, 14.0) * 0.32;
+                    col += vec3(1.0, 0.9, 0.72) * smoothstep(0.994, 0.998, sunAmt) * 0.65;
+                    gl_FragColor = vec4(col, 1.0);
+                }
+            `
+        });
+        this.scene.add(new THREE.Mesh(skyGeo, skyMat));
+    }
+
+    generateWaterSea() {
+        // Animated shimmering sea below the floating city
+        const seaGeo = new THREE.PlaneGeometry(1400, 1400, 42, 42);
+        seaGeo.rotateX(-Math.PI / 2);
+        this.seaGeo = seaGeo;
+        this.seaBaseY = Float32Array.from(seaGeo.attributes.position.array);
+
+        const seaMat = new THREE.MeshStandardMaterial({
+            color: 0x265c7a,
+            emissive: 0x163858,
+            emissiveIntensity: 0.42,
+            roughness: 0.28,
+            metalness: 0.45,
+            flatShading: true
+        });
+        this.waterMesh = new THREE.Mesh(seaGeo, seaMat);
+        this.waterMesh.position.y = -58;
+        this.waterMesh.receiveShadow = true;
+        this.scene.add(this.waterMesh);
+
+        // Soft drifting cloud-carpet rings floating just above the sea
+        const mistMat = new THREE.MeshBasicMaterial({
+            color: 0xffd7c2,
+            transparent: true,
+            opacity: 0.14
+        });
+        for (let i = 0; i < 4; i++) {
+            const disc = new THREE.Mesh(new THREE.RingGeometry(45 + i * 75, 95 + i * 75, 28), mistMat);
+            disc.rotation.x = -Math.PI / 2;
+            disc.position.y = -50 + i * 2;
+            this.scene.add(disc);
+        }
+    }
+
+    generateCity() {
+        const rand = this.rand;
+
+        // Grainy PBR materials (bright enough to never look pure black!)
+        this.rockMat = new THREE.MeshStandardMaterial({
+            map: this.pbr.stone.map,
+            normalMap: this.pbr.stone.normalMap,
+            roughnessMap: this.pbr.stone.roughnessMap,
+            color: 0x9b92b8,
+            roughness: 0.88,
+            metalness: 0.08
+        });
+        this.grassMat = new THREE.MeshStandardMaterial({
+            map: this.pbr.stone.map,
+            roughnessMap: this.pbr.stone.roughnessMap,
+            color: 0x3b8a78,
+            roughness: 0.72,
+            metalness: 0.05
+        });
+        this.bambooMat = new THREE.MeshStandardMaterial({
+            map: this.pbr.bamboo.map,
+            normalMap: this.pbr.bamboo.normalMap,
+            roughnessMap: this.pbr.bamboo.roughnessMap,
+            color: 0x86c982,
+            roughness: 0.58,
+            metalness: 0.08
+        });
+        this.woodMat = new THREE.MeshStandardMaterial({
+            map: this.pbr.wood.map,
+            normalMap: this.pbr.wood.normalMap,
+            roughnessMap: this.pbr.wood.roughnessMap,
+            color: 0xc2926d,
+            roughness: 0.75,
+            metalness: 0.05
+        });
+        this.roofMat = new THREE.MeshStandardMaterial({
+            map: this.pbr.metal.map,
+            normalMap: this.pbr.metal.normalMap,
+            roughnessMap: this.pbr.metal.roughnessMap,
+            color: 0x4b426b,
+            roughness: 0.45,
+            metalness: 0.45
+        });
+        this.ropeMat = new THREE.MeshStandardMaterial({
+            color: 0xc99c5e,
+            roughness: 0.9
+        });
+        this.neonColors = [0x00f2fe, 0xff2a85, 0xffb703, 0x55ff99];
+
+        const islands = [
+            { x: 0,    y: -14, z: 0,    r: 22, towerH: 0,  waterfall: false, accent: 0x00f2fe },
+            { x: 75,   y: -6,  z: -55,  r: 20, towerH: 52, waterfall: true,  accent: 0xff2a85 },
+            { x: -80,  y: -8,  z: -50,  r: 18, towerH: 46, waterfall: true,  accent: 0x00f2fe },
+            { x: 82,   y: -10, z: 68,   r: 21, towerH: 58, waterfall: true,  accent: 0xffb703 },
+            { x: -78,  y: -4,  z: 70,   r: 19, towerH: 44, waterfall: false, accent: 0x55ff99 },
+            { x: 0,    y: -2,  z: -125, r: 24, towerH: 72, waterfall: true,  accent: 0xff2a85 },
+            { x: 0,    y: -12, z: 130,  r: 20, towerH: 50, waterfall: false, accent: 0x00f2fe },
+            { x: 155,  y: -8,  z: 0,    r: 21, towerH: 62, waterfall: true,  accent: 0x55ff99 },
+            { x: -155, y: -10, z: 0,    r: 22, towerH: 64, waterfall: true,  accent: 0xffb703 },
+            { x: 145,  y: -14, z: -135, r: 16, towerH: 38, waterfall: false, accent: 0x00f2fe },
+            { x: -145, y: -14, z: -135, r: 16, towerH: 40, waterfall: false, accent: 0xff2a85 },
+            { x: 145,  y: -12, z: 135,  r: 17, towerH: 42, waterfall: false, accent: 0xffb703 },
+            { x: -145, y: -12, z: 135,  r: 17, towerH: 40, waterfall: false, accent: 0x00f2fe }
+        ];
+
+        islands.forEach((cfg, idx) => this.buildFloatingIsland(cfg, idx));
+
+        const bridgePairs = [
+            [0, 1], [0, 2], [0, 3], [0, 4],
+            [1, 5], [2, 5], [3, 6], [4, 6],
+            [1, 7], [3, 7], [2, 8], [4, 8],
+            [5, 9], [5, 10], [6, 11], [6, 12]
+        ];
+        bridgePairs.forEach(([a, b], idx) => this.buildRopeBridge(islands[a], islands[b], `bridge_${idx}`));
+
+        // Destructible outer bamboo rock spires
+        for (let i = 0; i < 16; i++) {
+            const angle = (i / 16) * Math.PI * 2;
+            const dist = 198 + rand() * 32;
+            const x = Math.cos(angle) * dist;
+            const z = Math.sin(angle) * dist;
+            const h = 38 + rand() * 52;
+            const color = this.neonColors[i % this.neonColors.length];
+            this.buildNeonSpire(x, -18, z, 4.8 + rand() * 2.4, h, color, `rock_${i}`);
+        }
+
+        const tunnelConfigs = [
+            { pos: new THREE.Vector3(0, 26, -65),   dir: new THREE.Vector3(0, 0.08, -1), color: 0x00f2fe },
+            { pos: new THREE.Vector3(0, 28, 68),    dir: new THREE.Vector3(0, 0.05, 1),  color: 0xffb703 },
+            { pos: new THREE.Vector3(85, 32, 0),    dir: new THREE.Vector3(1, 0, 0.15),  color: 0x55ff99 },
+            { pos: new THREE.Vector3(-85, 30, 0),   dir: new THREE.Vector3(-1, 0, -0.15),color: 0xff2a85 },
+            { pos: new THREE.Vector3(110, 40, -90), dir: new THREE.Vector3(-0.7, 0, -0.7), color: 0x00f2fe },
+            { pos: new THREE.Vector3(-110, 38, 90), dir: new THREE.Vector3(0.7, 0, 0.7), color: 0xffb703 }
+        ];
+        tunnelConfigs.forEach(tc => this.buildWindTunnel(tc.pos, tc.dir.normalize(), tc.color));
+
+        const breakableSpots = [
+            [35, 18, -28], [-35, 22, -25], [38, 16, 32], [-40, 24, 30],
+            [0, 34, -40], [0, 22, 42], [60, 26, 20], [-62, 24, -15],
+            [115, 20, -45], [-118, 22, -40], [118, 24, 48], [-115, 18, 52],
+            [48, 38, -90], [-48, 36, -90], [45, 30, 95], [-45, 28, 95]
+        ];
+        breakableSpots.forEach(([x, y, z], i) => this.buildBreakable(x, y, z, this.neonColors[i % this.neonColors.length]));
+    }
+
+    buildFloatingIsland(cfg, idx) {
+        const group = new THREE.Group();
+        group.position.set(cfg.x, cfg.y, cfg.z);
+
+        const rock = new THREE.Mesh(new THREE.ConeGeometry(cfg.r, cfg.r * 1.45, 7).rotateX(Math.PI), this.rockMat);
+        rock.position.y = -cfg.r * 0.72;
+        rock.receiveShadow = true;
+        group.add(rock);
+
+        const deck = new THREE.Mesh(new THREE.CylinderGeometry(cfg.r, cfg.r * 0.92, 3.2, 8), this.grassMat);
+        deck.receiveShadow = true;
+        deck.castShadow = true;
+        group.add(deck);
+
+        const rim = new THREE.Mesh(
+            new THREE.TorusGeometry(cfg.r * 0.94, 0.42, 6, 24).rotateX(Math.PI / 2),
+            new THREE.MeshBasicMaterial({ color: cfg.accent })
+        );
+        rim.position.y = -1.6;
+        group.add(rim);
+
+        if (idx === 0) {
+            const pad = new THREE.Mesh(
+                new THREE.TorusGeometry(11, 0.32, 6, 32).rotateX(Math.PI / 2),
+                new THREE.MeshBasicMaterial({ color: 0x00f2fe })
+            );
+            pad.position.y = 1.7;
+            group.add(pad);
+        }
+
+        // Textured bamboo stalks
+        for (let i = 0; i < 5 + (idx % 3); i++) {
+            const ang = (i / (5 + (idx % 3))) * Math.PI * 2 + this.rand() * 0.4;
+            const d = cfg.r * (0.68 + this.rand() * 0.16);
+            const sh = 6 + this.rand() * 10;
+            const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.6, sh, 6), this.bambooMat);
+            stalk.position.set(Math.cos(ang) * d, 1.5 + sh * 0.5, Math.sin(ang) * d);
+            group.add(stalk);
+        }
+
+        // Destructible Pagoda Tower
+        if (cfg.towerH > 0) {
+            const towerId = `tower_${idx}`;
+            const towerGroup = this.buildPagodaTower(cfg.towerH, cfg.accent);
+            group.add(towerGroup);
+            const towerBox = new THREE.Box3(
+                new THREE.Vector3(cfg.x - 8.5, cfg.y, cfg.z - 8.5),
+                new THREE.Vector3(cfg.x + 8.5, cfg.y + cfg.towerH + 6, cfg.z + 8.5)
+            );
+            this.obstacles.push({ mesh: towerGroup, box: towerBox, x: cfg.x, z: cfg.z, r: 9.5, type: 'tower', structId: towerId });
+            this.destructibles.set(towerId, {
+                id: towerId,
+                group: towerGroup,
+                hp: 100,
+                maxHp: 100,
+                pos: new THREE.Vector3(cfg.x, cfg.y + cfg.towerH * 0.45, cfg.z),
+                radius: 11.5,
+                type: 'tower',
+                alive: true,
+                color: 0x86c982
+            });
+        }
+
+        if (cfg.waterfall) {
+            const wfGroup = new THREE.Group();
+            const ang = Math.atan2(-cfg.z, -cfg.x);
+            wfGroup.position.set(Math.cos(ang) * (cfg.r - 1.2), -26, Math.sin(ang) * (cfg.r - 1.2));
+            wfGroup.rotation.y = -ang + Math.PI / 2;
+
+            const wfMesh = new THREE.Mesh(
+                new THREE.PlaneGeometry(7.5, 56),
+                new THREE.MeshBasicMaterial({ color: 0x6eeeff, transparent: true, opacity: 0.6, side: THREE.DoubleSide })
+            );
+            const foam = new THREE.Mesh(
+                new THREE.PlaneGeometry(2.6, 56),
+                new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.45, side: THREE.DoubleSide })
+            );
+            foam.position.z = 0.12;
+            const mist = new THREE.Mesh(
+                new THREE.TorusGeometry(4.8, 0.9, 6, 16).rotateX(Math.PI / 2),
+                new THREE.MeshBasicMaterial({ color: 0xbef8ff, transparent: true, opacity: 0.35 })
+            );
+            mist.position.y = -28;
+            wfGroup.add(wfMesh, foam, mist);
+            group.add(wfGroup);
+            this.waterfalls.push({ foam, mist, phase: idx * 1.3 });
+        }
+
+        this.scene.add(group);
+
+        const deckBox = new THREE.Box3(
+            new THREE.Vector3(cfg.x - cfg.r * 0.85, cfg.y - 16, cfg.z - cfg.r * 0.85),
+            new THREE.Vector3(cfg.x + cfg.r * 0.85, cfg.y + 1.5, cfg.z + cfg.r * 0.85)
+        );
+        this.obstacles.push({ mesh: group, box: deckBox, x: cfg.x, z: cfg.z, r: cfg.r * 0.85, type: 'island' });
+    }
+
+    buildPagodaTower(height, accentColor) {
+        const towerGroup = new THREE.Group();
+        const tiers = Math.max(3, Math.floor(height / 14));
+        const tierH = height / tiers;
+        const neonMat = new THREE.MeshBasicMaterial({ color: accentColor });
+
+        for (let t = 0; t < tiers; t++) {
+            const shrink = 1 - t * 0.13;
+            const w = 13 * shrink;
+            const yBase = 1.6 + t * tierH;
+
+            // Clone base material so crack/damage tinting affects only this tower
+            const baseMat = t % 2 === 0 ? this.woodMat : this.bambooMat;
+            const body = new THREE.Mesh(new THREE.BoxGeometry(w, tierH * 0.82, w), baseMat);
+            body.position.y = yBase + tierH * 0.41;
+            body.castShadow = true;
+            body.receiveShadow = true;
+            towerGroup.add(body);
+
+            const strip = new THREE.Mesh(new THREE.BoxGeometry(w + 0.3, 0.65, w + 0.3), neonMat);
+            strip.position.y = yBase + tierH * 0.45;
+            towerGroup.add(strip);
+
+            const roof = new THREE.Mesh(new THREE.ConeGeometry(w * 0.96, 3.8, 4), this.roofMat);
+            roof.rotation.y = Math.PI / 4;
+            roof.position.y = yBase + tierH * 0.88;
+            roof.castShadow = true;
+            towerGroup.add(roof);
+
+            const eave = new THREE.Mesh(new THREE.BoxGeometry(w * 1.24, 0.32, w * 1.24), neonMat);
+            eave.position.y = yBase + tierH * 0.78;
+            towerGroup.add(eave);
+        }
+
+        const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.6, 12, 6), neonMat);
+        spire.position.y = 1.6 + height + 5;
+        towerGroup.add(spire);
+        return towerGroup;
+    }
+
+    buildNeonSpire(x, y, z, radius, height, color, structId) {
+        const group = new THREE.Group();
+        group.position.set(x, y, z);
+
+        const stalk = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.65, radius, height, 6), this.bambooMat);
+        stalk.position.y = height * 0.5;
+        stalk.castShadow = true;
+        group.add(stalk);
+
+        const bandMat = new THREE.MeshBasicMaterial({ color });
+        for (let h = 10; h < height; h += 12) {
+            const band = new THREE.Mesh(new THREE.TorusGeometry(radius * 0.88, 0.35, 6, 12).rotateX(Math.PI / 2), bandMat);
+            band.position.y = h;
+            group.add(band);
+        }
+
+        this.scene.add(group);
+        this.obstacles.push({
+            mesh: group,
+            box: new THREE.Box3(
+                new THREE.Vector3(x - radius, y, z - radius),
+                new THREE.Vector3(x + radius, y + height, z + radius)
+            ),
+            x,
+            z,
+            r: radius,
+            type: 'spire',
+            structId
+        });
+        this.destructibles.set(structId, {
+            id: structId,
+            group,
+            hp: 60,
+            maxHp: 60,
+            pos: new THREE.Vector3(x, y + height * 0.45, z),
+            radius: radius + 2.5,
+            type: 'rock',
+            alive: true,
+            color: 0x9b92b8
+        });
+    }
+
+    buildRopeBridge(a, b, structId) {
+        const start = new THREE.Vector3(a.x, a.y + 1.8, a.z);
+        const end = new THREE.Vector3(b.x, b.y + 1.8, b.z);
+        const dir = end.clone().sub(start);
+        if (dir.length() < a.r + b.r + 4) return;
+        dir.normalize();
+
+        const p1 = start.clone().addScaledVector(dir, a.r * 0.9);
+        const p2 = end.clone().addScaledVector(dir, -b.r * 0.9);
+        const span = p1.distanceTo(p2);
+        const segments = Math.max(8, Math.floor(span / 4.5));
+        const right = new THREE.Vector3(-dir.z, 0, dir.x).normalize();
+        const plankGeo = new THREE.BoxGeometry(3.8, 0.35, 1.8);
+        const angleY = Math.atan2(dir.x, dir.z);
+
+        const group = new THREE.Group();
+        for (let i = 0; i <= segments; i++) {
+            const t = i / segments;
+            const pos = p1.clone().lerp(p2, t);
+            pos.y -= Math.sin(t * Math.PI) * 5.2;
+            const plank = new THREE.Mesh(plankGeo, this.woodMat);
+            plank.position.copy(pos);
+            plank.rotation.y = angleY;
+            group.add(plank);
+        }
+
+        [-1.95, 1.95].forEach(offset => {
+            const mid = p1.clone().lerp(p2, 0.5).addScaledVector(right, offset);
+            mid.y -= 3.8;
+            const curve = new THREE.QuadraticBezierCurve3(
+                p1.clone().addScaledVector(right, offset).add(new THREE.Vector3(0, 1.8, 0)),
+                mid,
+                p2.clone().addScaledVector(right, offset).add(new THREE.Vector3(0, 1.8, 0))
+            );
+            group.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 12, 0.18, 4, false), this.ropeMat));
+        });
+
+        this.scene.add(group);
+        const midPos = p1.clone().lerp(p2, 0.5);
+        midPos.y -= 3.0;
+        this.destructibles.set(structId, {
+            id: structId,
+            group,
+            hp: 45,
+            maxHp: 45,
+            pos: midPos,
+            radius: 10,
+            type: 'bridge',
+            alive: true,
+            color: 0xc2926d
+        });
+    }
+
+    buildWindTunnel(pos, dir, color) {
+        const rings = [];
+        const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir);
+        for (let i = 0; i < 4; i++) {
+            const ring = new THREE.Mesh(
+                new THREE.TorusGeometry(9.5, 0.45, 6, 20),
+                new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.72, blending: THREE.AdditiveBlending })
+            );
+            ring.position.copy(pos).addScaledVector(dir, (i - 1.5) * 9);
+            ring.quaternion.copy(q);
+            this.scene.add(ring);
+            rings.push(ring);
+        }
+        this.windTunnels.push({ pos: pos.clone(), dir: dir.clone().normalize(), radius: 11.5, length: 20, color, rings, phase: this.rand() * Math.PI * 2 });
+    }
+
+    buildBreakable(x, y, z, color) {
+        const group = new THREE.Group();
+        group.position.set(x, y, z);
+        const body = new THREE.Mesh(new THREE.OctahedronGeometry(2.6, 0), new THREE.MeshStandardMaterial({
+            color: 0x5fb878,
+            emissive: color,
+            emissiveIntensity: 0.5,
+            roughness: 0.35
+        }));
+        const frame = new THREE.Mesh(new THREE.BoxGeometry(3.4, 3.4, 3.4), new THREE.MeshBasicMaterial({ color, wireframe: true }));
+        group.add(body, frame);
+        this.scene.add(group);
+        this.breakables.push({ mesh: group, body, frame, color, active: true, radius: 3.4, baseY: y, phase: this.rand() * Math.PI * 2 });
+    }
+
+    generateClouds() {
+        const cloudMat = new THREE.MeshStandardMaterial({
+            color: 0xffe4cc,
+            emissive: 0x7d4c68,
+            emissiveIntensity: 0.32,
+            roughness: 1.0,
+            flatShading: true,
+            transparent: true,
+            opacity: 0.68
+        });
+
+        for (let i = 0; i < 22; i++) {
+            const g = new THREE.Group();
+            const puffs = 3 + (i % 3);
+            for (let p = 0; p < puffs; p++) {
+                const m = new THREE.Mesh(new THREE.DodecahedronGeometry(9 + this.rand() * 10, 0), cloudMat);
+                m.position.set((p - 1) * 11, (this.rand() - 0.5) * 4, (this.rand() - 0.5) * 6);
+                m.scale.y = 0.55;
+                g.add(m);
+            }
+            const ang = (i / 22) * Math.PI * 2;
+            const dist = 210 + this.rand() * 135;
+            g.position.set(Math.cos(ang) * dist, 52 + this.rand() * 65, Math.sin(ang) * dist);
+            this.scene.add(g);
+            this.clouds.push({ mesh: g, speed: 1.5 + this.rand() * 2.5 });
+        }
+    }
+
+    /** Check if a projectile hits a destructible tower/bridge/rock */
+    findDestructibleAt(position, radius = 2.0) {
+        for (const s of this.destructibles.values()) {
+            if (!s.alive) continue;
+            if (s.pos.distanceTo(position) < s.radius + radius) {
+                return s;
+            }
+        }
+        return null;
+    }
+
+    applyStructState(id, state, effects, audio, camera) {
+        const s = this.destructibles.get(id);
+        if (!s) return;
+        if (state.alive === false && s.alive) {
+            s.alive = false;
+            s.group.visible = false;
+            if (effects) {
+                effects.spawnExplosion(s.pos, 0xffaa33, 24);
+                effects.spawnBreakDebris(s.pos, s.color, 18);
+            }
+            if (audio) audio.playExplosion(s.pos, camera);
+        } else if (state.alive === true && !s.alive) {
+            s.alive = true;
+            s.hp = s.maxHp;
+            s.group.visible = true;
+        } else if (typeof state.hp === 'number') {
+            s.hp = state.hp;
+            // Subtle shake/crack feedback via scale wobble
+            if (s.group.visible) {
+                s.group.scale.setScalar(0.97);
+                setTimeout(() => { if (s.group) s.group.scale.setScalar(1); }, 80);
+            }
+        }
+    }
+
+    update(dt) {
+        this.time += dt;
+
+        // Animate ocean waves smoothly
+        if (this.seaGeo) {
+            const attr = this.seaGeo.attributes.position;
+            const arr = attr.array;
+            const base = this.seaBaseY;
+            const t = this.time * 1.1;
+            for (let i = 0; i < arr.length; i += 3) {
+                const bx = base[i];
+                const bz = base[i + 2];
+                arr[i + 1] = Math.sin(bx * 0.025 + t) * 2.1 + Math.cos(bz * 0.022 + t * 0.9) * 1.8;
+            }
+            attr.needsUpdate = true;
+        }
+
+        for (const wt of this.windTunnels) {
+            wt.rings.forEach((ring, i) => {
+                ring.rotation.z += (i % 2 === 0 ? 1.8 : -1.8) * dt;
+                ring.scale.setScalar(1 + Math.sin(this.time * 4 + wt.phase + i * 0.9) * 0.06);
+            });
+        }
+
+        for (const wf of this.waterfalls) {
+            const s = 1 + Math.sin(this.time * 5 + wf.phase) * 0.14;
+            wf.mist.scale.set(s, s, 1);
+            wf.foam.material.opacity = 0.35 + Math.abs(Math.sin(this.time * 6 + wf.phase)) * 0.3;
+        }
+
+        for (const b of this.breakables) {
+            if (!b.active) continue;
+            b.body.rotation.y += 1.4 * dt;
+            b.frame.rotation.x += 0.9 * dt;
+            b.mesh.position.y = b.baseY + Math.sin(this.time * 2.2 + b.phase) * 1.1;
+        }
+
+        for (const c of this.clouds) {
+            c.mesh.position.x += c.speed * dt;
+            if (c.mesh.position.x > 360) c.mesh.position.x = -360;
+        }
+    }
+
+    checkCollision(droneMesh) {
+        const p = droneMesh.position;
+        const pad = 2.4;
+        const droneBox = new THREE.Box3(
+            new THREE.Vector3(p.x - pad, p.y - 1.6, p.z - pad),
+            new THREE.Vector3(p.x + pad, p.y + 1.8, p.z + pad)
+        );
+        for (const obs of this.obstacles) {
+            if (obs.structId) {
+                const d = this.destructibles.get(obs.structId);
+                if (d && !d.alive) continue;
+            }
+            if (droneBox.intersectsBox(obs.box)) return true;
+        }
+        return false;
+    }
+
+    checkWindTunnel(position) {
+        for (const wt of this.windTunnels) {
+            const rel = position.clone().sub(wt.pos);
+            const proj = rel.dot(wt.dir);
+            if (Math.abs(proj) < wt.length) {
+                const perp = rel.sub(wt.dir.clone().multiplyScalar(proj));
+                if (perp.length() < wt.radius) return wt.dir;
+            }
+        }
+        return null;
+    }
+
+    checkBreakableHit(position, radius = 3.2, onBreak = null) {
+        for (const b of this.breakables) {
+            if (!b.active) continue;
+            if (b.mesh.position.distanceTo(position) < b.radius + radius) {
+                b.active = false;
+                b.mesh.visible = false;
+                if (onBreak) onBreak(b.mesh.position.clone(), b.color);
+                setTimeout(() => { b.active = true; b.mesh.visible = true; }, 14000);
                 return true;
             }
         }
         return false;
-    }
-    
-    generate() {
-        const material = new THREE.MeshStandardMaterial({ 
-            color: 0x888888,
-            roughness: 0.4,
-            metalness: 0.1
-        });
-        
-        const geometry = new THREE.BoxGeometry(15, 60, 15);
-        
-        // Create random pillars
-        for(let i=0; i<40; i++) {
-            const mesh = new THREE.Mesh(geometry, material);
-            
-            // Random position spread out
-            let posX = (Math.random() - 0.5) * 400;
-            let posZ = (Math.random() - 0.5) * 400;
-            
-            // Keep center area somewhat clear
-            if (Math.abs(posX) < 30 && Math.abs(posZ) < 30) {
-                posX += 40 * Math.sign(posX);
-                posZ += 40 * Math.sign(posZ);
-            }
-            
-            mesh.position.set(posX, 0, posZ); // Centered at Y=0 so it goes from -30 to +30
-            
-            // Random rotation
-            mesh.rotation.y = Math.random() * Math.PI;
-            
-            mesh.castShadow = true;
-            mesh.receiveShadow = true;
-            
-            this.scene.add(mesh);
-            this.obstacles.push(mesh);
-        }
-        
-        // Optionally, add some floating rings or platforms later
     }
 }

@@ -2,10 +2,13 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>BambooCrash</title>
-    <link rel="stylesheet" href="css/style.css">
-    
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="theme-color" content="#120d2e">
+    <title>BambooCrash - Neon Aerial Combat</title>
+    <link rel="stylesheet" href="css/style.css?v=4">
+
     <!-- ES Module Import Map for Three.js -->
     <script type="importmap">
         {
@@ -20,179 +23,302 @@
     <!-- ORIENTATION WARNING FOR MOBILE PORTRAIT -->
     <div id="orientation-warning">
         <div class="rotate-icon">📱</div>
-        <p>PLEASE ROTATE YOUR DEVICE</p>
+        <p>ROTATE YOUR PHONE</p>
+        <span class="rotate-sub">BambooCrash plays best in landscape</span>
     </div>
 
-    <!-- HOW TO PLAY OVERLAY -->
-    <div id="tutorial-overlay" class="glass-panel" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background: rgba(0,0,0,0.85); z-index: 10000; display: flex; flex-direction: column; justify-content: center; align-items: center; transition: opacity 0.5s;">
-        <h1 style="color: #00f2fe; margin-bottom: 20px; font-size: 3rem; text-shadow: 0 0 10px #00f2fe; text-align: center;">HOW TO PLAY</h1>
-        
-        <div style="background: rgba(255,255,255,0.05); padding: 30px; border-radius: 15px; border: 1px solid rgba(255,255,255,0.1); width: 85%; max-width: 600px; text-align: left; line-height: 1.8;">
-            <h3 style="color: #ffaa00; margin-bottom: 15px; border-bottom: 1px solid #333; padding-bottom: 5px;">🕹️ CONTROLS</h3>
-            <ul style="list-style: none; padding: 0; margin: 0 0 25px 0;">
-                <li><b>W / S</b> - Pitch Forward / Back</li>
-                <li><b>A / D</b> - Turn Left / Right</li>
-                <li><b>Up / Down Arrows</b> - Ascend / Descend</li>
-                <li><b>Enter / FIRE</b> - Shoot Weapon</li>
-                <li><b>Tab / 🏆</b> - View Scores</li>
-            </ul>
+    <!-- SPEED LINES OVERLAY -->
+    <canvas id="speed-lines-canvas"></canvas>
 
-            <h3 style="color: #ffaa00; margin-bottom: 15px; border-bottom: 1px solid #333; padding-bottom: 5px;">🔥 COMBAT & ITEMS</h3>
-            <ul style="list-style: none; padding: 0; margin: 0;">
-                <li style="margin-bottom: 8px;"><span style="display:inline-block; width:15px; height:15px; background:#00ff00; border-radius:50%; margin-right:8px; vertical-align:middle; box-shadow: 0 0 5px #00ff00;"></span> <b>Green Objects:</b> Health Restore (+40 HP)</li>
-                <li style="margin-bottom: 8px;"><span style="display:inline-block; width:15px; height:15px; background:#00f2fe; border-radius:50%; margin-right:8px; vertical-align:middle; box-shadow: 0 0 5px #00f2fe;"></span> <b>Blue Objects:</b> Speed Boost Powerup</li>
-                <li style="margin-bottom: 8px;"><span style="display:inline-block; width:15px; height:15px; background:#333; border: 1px solid #555; border-radius:2px; margin-right:8px; vertical-align:middle;"></span> <b>Black Obstacles:</b> Crash Damage (-10 HP)</li>
-                <li><span style="display:inline-block; width:15px; height:15px; background:#ff3366; border-radius:50%; margin-right:8px; vertical-align:middle; box-shadow: 0 0 5px #ff3366;"></span> <b>Enemy Projectiles:</b> Laser Damage (-20 HP)</li>
-            </ul>
+    <!-- SUBTLE FILM GRAIN OVERLAY -->
+    <div id="film-grain"></div>
+
+    <!-- HOW TO PLAY OVERLAY -->
+    <div id="tutorial-overlay" class="glass-panel">
+        <div class="tutorial-card">
+            <h1 class="tutorial-title">HOW TO PLAY</h1>
+            <div class="tutorial-grid">
+                <div>
+                    <h3>🕹️ CONTROLS</h3>
+                    <ul>
+                        <li><b>Left Thumb (Drag):</b> Floating Joystick</li>
+                        <li><b>Right Empty Area:</b> Drag to Look / Turn</li>
+                        <li><b>FIRE (Hold):</b> Auto-Fire Laser</li>
+                        <li><b>▲ / ▼:</b> Ascend / Descend</li>
+                        <li><b>BOOST / Shift:</b> Afterburner Boost</li>
+                        <li><b>SPECIAL / E:</b> Skin Special Move</li>
+                        <li><b>Tab / 🏆:</b> Leaderboard &nbsp;|&nbsp; <b>P:</b> Pause</li>
+                    </ul>
+                </div>
+                <div>
+                    <h3>⚡ ARENA &amp; PICKUPS</h3>
+                    <ul>
+                        <li><span class="dot" style="background:#33ff88;box-shadow:0 0 8px #33ff88"></span> <b>Green Cross:</b> Health (+40 HP)</li>
+                        <li><span class="dot" style="background:#ffd740;box-shadow:0 0 8px #ffd740"></span> <b>Gold Core:</b> Energy (+55 EN)</li>
+                        <li><span class="dot" style="background:#00f2fe;box-shadow:0 0 8px #00f2fe"></span> <b>Cyan Shard:</b> Speed Surge</li>
+                        <li><span class="dot" style="background:#00f2fe;border:2px solid #fff"></span> <b>Wind Tunnels:</b> Fly through for boost!</li>
+                        <li><span class="dot" style="background:#ff2a85"></span> <b>Neon Crates:</b> Break for +Energy</li>
+                    </ul>
+                </div>
+            </div>
+            <button id="btn-skip-tutorial">ENTER LOBBY</button>
         </div>
-        
-        <button id="btn-skip-tutorial" style="margin-top: 30px; padding: 15px 40px; font-size: 1.2rem; font-weight: 800; background: #00f2fe; color: #000; border: none; border-radius: 8px; cursor: pointer; box-shadow: 0 0 15px rgba(0,242,254,0.5); transition: transform 0.2s;">SKIP TO LOBBY</button>
     </div>
 
     <div id="ui-container">
-        <!-- CRASH FLASH OVERLAY -->
         <div id="crash-flash"></div>
-        
-        <!-- TOP RIBBON -->
-        <div id="stats-ribbon">
-            <span id="player-count">Players: 1</span> | <span id="timer-text">Time: 3:00</span> | <span id="ping-text">Ping: --</span>
-        </div>
-        
+
+        <!-- COMPACT TOP BAR: NO OVERLAPS -->
+        <header id="top-bar">
+            <!-- Top-Left: Health & Thrust -->
+            <div id="hud">
+                <div class="hud-chip">
+                    <div class="hud-row">
+                        <span class="label">HP</span>
+                        <span id="health-text" class="value-sm">100%</span>
+                    </div>
+                    <div class="bar-bg"><div id="health-bar" class="bar-fill hp-fill"></div></div>
+                    <div class="hud-row hud-row-gap">
+                        <span class="label">EN</span>
+                        <span id="energy-text" class="value-sm">100%</span>
+                    </div>
+                    <div class="bar-bg"><div id="energy-bar" class="bar-fill en-fill"></div></div>
+                </div>
+                <div class="hud-chip thrust-chip">
+                    <div class="hud-row">
+                        <span class="label">THR</span>
+                        <span id="speed-text" class="value-sm">48</span>
+                    </div>
+                    <div class="bar-bg"><div id="thrust-bar" class="bar-fill thr-fill"></div></div>
+                    <div id="special-hud-status" class="special-status">READY [E]</div>
+                </div>
+            </div>
+
+            <!-- Top-Center: Timer, Weather & Ping -->
+            <div id="stats-ribbon">
+                <span id="player-count">Solo</span>
+                <span class="sep">|</span>
+                <span id="timer-text">3:00</span>
+                <span class="sep">|</span>
+                <span id="weather-badge">☀ CLEAR</span>
+                <span class="sep">|</span>
+                <span id="ping-text">--ms</span>
+            </div>
+
+            <!-- Top-Right: Mute, Scores & Pause -->
+            <div id="top-actions">
+                <button id="btn-mute-ui" class="icon-btn" title="Toggle Sound" aria-label="Toggle Sound">🔊</button>
+                <button id="btn-scores-mobile" class="icon-btn" title="Leaderboard" aria-label="Leaderboard">🏆</button>
+                <button id="btn-pause-ui" class="icon-btn icon-btn-accent" title="Pause" aria-label="Pause">⏸</button>
+            </div>
+        </header>
+
         <div id="kill-feed-container"></div>
-        
-        <button id="btn-pause-ui">⏸</button>
-        
-        <div id="crosshair"></div>
-        
-        <div id="hud">
-            <div class="hud-box">
-                <span class="label">HEALTH</span>
-                <div class="bar-bg"><div id="health-bar" class="bar-fill"></div></div>
-                <span id="health-text" class="value">100%</span>
-            </div>
-            <div class="hud-box">
-                <span class="label">THRUST</span>
-                <span id="speed-text" class="value">40</span>
-            </div>
-        </div>
-        
-        <div id="scoreboard" class="glass-panel hidden">
-            <h2>TOP PILOTS</h2>
-            <ul id="score-list">
-                <li>Loading data...</li>
-            </ul>
-        </div>
-        
-        <div class="controls-hint">
-            WASD - Move | ARROWS - Altitude | ENTER - Attack | TAB - Scores | P - Pause
+
+        <!-- MINIMAP (below top-right actions, never overlapping) -->
+        <div id="minimap-container">
+            <canvas id="minimap-canvas" width="110" height="110"></canvas>
         </div>
 
-        <div id="mobile-controls">
-           <div id="joystick-zone">
-               <div id="joystick-knob"></div>
-           </div>
-           <div id="action-buttons">
-              <button id="btn-scores-mobile">🏆</button>
-              <button id="btn-ascend">^</button>
-              <button id="btn-shoot">FIRE</button>
-              <button id="btn-descend">v</button>
-           </div>
+        <div id="crosshair"></div>
+
+        <div id="scoreboard" class="glass-panel hidden">
+            <h2>LEADERBOARD</h2>
+            <ul id="score-list">
+                <li>Loading...</li>
+            </ul>
         </div>
-        
-        <button id="btn-fullscreen">⛶</button>
+
+        <div class="controls-hint">
+            WASD Move &bull; ARROWS Altitude &bull; SHIFT Boost &bull; E Special &bull; ENTER Fire &bull; TAB Scores &bull; P Pause
+        </div>
+
+        <!-- MOBILE CONTROLS LAYER (POINTER EVENTS + MULTI-TOUCH) -->
+        <div id="mobile-controls">
+            <!-- Left half: invisible touch pad where floating joystick spawns -->
+            <div id="joystick-area" aria-label="Move Joystick">
+                <div id="joystick-zone" class="floating-hidden">
+                    <div id="joystick-knob"></div>
+                </div>
+                <span class="joystick-hint">MOVE</span>
+            </div>
+
+            <!-- Right half: empty area drags camera, thumb arc sits bottom-right -->
+            <div id="camera-drag-area" aria-label="Camera Look Area"></div>
+
+            <!-- Thumb arc action cluster -->
+            <div id="action-buttons" class="thumb-arc">
+                <button id="btn-ascend" class="arc-btn arc-up" aria-label="Ascend">▲</button>
+                <button id="btn-boost" class="arc-btn arc-boost btn-accent-gold" aria-label="Boost">BST</button>
+                <button id="btn-special" class="arc-btn arc-special btn-accent-cyan" aria-label="Special">EMP</button>
+                <button id="btn-descend" class="arc-btn arc-down" aria-label="Descend">▼</button>
+                <button id="btn-shoot" class="arc-btn arc-fire btn-fire" aria-label="Fire">FIRE</button>
+            </div>
+        </div>
+
+        <button id="btn-fullscreen" title="Fullscreen" aria-label="Fullscreen">⛶</button>
     </div>
-    
+
+    <!-- PAUSE & SETTINGS MENU -->
     <div id="pause-menu" class="glass-panel hidden">
         <h1 id="pause-title">PAUSED</h1>
-        <p id="pause-desc">Press 'P' or click below to resume</p>
-        <button id="btn-resume" style="margin-top: 20px; padding: 10px 20px; background: rgba(0,242,254,0.3); border: 2px solid #00f2fe; color: white; cursor: pointer; border-radius: 5px; font-weight: bold;">RESUME</button>
-        <button id="btn-edit-hud" style="margin-top: 20px; margin-left: 10px; padding: 10px 20px; background: rgba(255,165,0,0.3); border: 2px solid #ffa500; color: white; cursor: pointer; border-radius: 5px; font-weight: bold;">EDIT HUD</button>
-        <button id="btn-exit-game" style="margin-top: 20px; margin-left: 10px; padding: 10px 20px; background: rgba(255,50,50,0.3); border: 2px solid #ff3366; color: white; cursor: pointer; border-radius: 5px; font-weight: bold;">EXIT GAME</button>
+        <p id="pause-desc">Adjust controls or resume flight</p>
+
+        <div id="settings-panel">
+            <div class="setting-row">
+                <label for="setting-sensitivity">Sensitivity <span id="val-sensitivity">1.0×</span></label>
+                <input id="setting-sensitivity" type="range" min="0.4" max="2.2" step="0.1" value="1.0">
+            </div>
+            <div class="setting-row">
+                <label for="setting-btn-size">Button Size <span id="val-btn-size">100%</span></label>
+                <input id="setting-btn-size" type="range" min="0.75" max="1.35" step="0.05" value="1.0">
+            </div>
+            <div class="setting-row setting-toggle">
+                <label for="setting-invert-y">Invert Up / Down</label>
+                <input id="setting-invert-y" type="checkbox">
+            </div>
+            <div class="setting-row setting-toggle">
+                <label for="setting-graphics">Graphics</label>
+                <select id="setting-graphics">
+                    <option value="low">Low</option>
+                    <option value="medium">Medium</option>
+                    <option value="high">High</option>
+                </select>
+            </div>
+        </div>
+
+        <div class="pause-btns">
+            <button id="btn-resume">RESUME</button>
+            <button id="btn-edit-hud">EDIT HUD</button>
+            <button id="btn-exit-game">EXIT</button>
+        </div>
     </div>
-    
-    <!-- STARTUP MAIN MENU -->
+
+    <!-- STARTUP MAIN MENU (LANDSCAPE TWO-COLUMN, ZERO CUTOFF) -->
     <div id="main-menu">
-        <h1 class="logo">BAMBOCRASH</h1>
-        <p>High-Speed Drone Combat</p>
-        
-        <input type="text" id="username-input" placeholder="ENTER CALLSIGN" maxlength="12">
-        <div style="position: relative; display: inline-block; margin-top: 15px;">
-            <input type="text" id="room-input" placeholder="ROOM CODE (OPTIONAL)" maxlength="12" style="padding: 15px; font-size: 1.2rem; font-family: 'Inter'; font-weight: 800; text-align: center; background: rgba(0,0,0,0.5); border: 2px solid #00f2fe; color: white; outline: none; border-radius: 10px; width: 300px; text-transform: uppercase;">
-            <span id="btn-clear-room" style="position: absolute; right: 15px; top: 15px; cursor: pointer; color: #ff3366; font-weight: bold; font-family: 'Inter'; display: none; font-size: 1.2rem;">X</span>
-        </div>
-        <div class="skin-selector">
-            <button id="btn-skin-drone" class="skin-btn active">
-                <svg width="40" height="40" viewBox="0 0 100 100" style="display:block; margin: 0 auto 10px auto;">
-                    <!-- Drone base -->
-                    <rect x="30" y="40" width="40" height="20" fill="#333" />
-                    <rect x="25" y="45" width="50" height="10" fill="#f33" />
-                    <!-- Rotors -->
-                    <ellipse cx="20" cy="35" rx="15" ry="5" fill="#ccc" />
-                    <rect x="18" y="35" width="4" height="15" fill="#888" />
-                    <ellipse cx="80" cy="35" rx="15" ry="5" fill="#ccc" />
-                    <rect x="78" y="35" width="4" height="15" fill="#888" />
-                </svg>
-                DRONE
-            </button>
-            <button id="btn-skin-bamboo" class="skin-btn">
-                <svg width="40" height="40" viewBox="0 0 100 100" style="display:block; margin: 0 auto 10px auto;">
-                    <!-- Dome Base -->
-                    <path d="M30 80 Q50 40 70 80 Z" fill="#d4af37" />
-                    <rect x="30" y="80" width="40" height="5" fill="#a48f27" />
-                    <!-- Stick -->
-                    <rect x="47" y="30" width="6" height="50" fill="#d4af37" />
-                    <!-- Rotor Head -->
-                    <rect x="42" y="25" width="16" height="8" fill="#d4af37" />
-                    <!-- Rotor Blade -->
-                    <ellipse cx="50" cy="22" rx="40" ry="6" fill="#fff" opacity="0.6" stroke="#ccc" />
-                </svg>
-                BAMBOO COPTER
-            </button>
-            <button id="btn-skin-bat" class="skin-btn">
-                <svg width="40" height="40" viewBox="0 0 100 100" style="display:block; margin: 0 auto 10px auto;">
-                    <!-- Bat Wings -->
-                    <path d="M50 50 Q80 20 90 40 Q70 60 50 50 Z" fill="#4b0082" />
-                    <path d="M50 50 Q20 20 10 40 Q30 60 50 50 Z" fill="#4b0082" />
-                    <!-- Body -->
-                    <ellipse cx="50" cy="50" rx="6" ry="15" fill="#111" />
-                    <!-- Ears -->
-                    <path d="M47 38 L44 28 L50 35 Z" fill="#d4af37" />
-                    <path d="M53 38 L56 28 L50 35 Z" fill="#d4af37" />
-                </svg>
-                ROYAL BAT
-            </button>
-            <button id="btn-skin-jet" class="skin-btn">
-                <svg width="40" height="40" viewBox="0 0 100 100" style="display:block; margin: 0 auto 10px auto;">
-                    <!-- Jet base -->
-                    <path d="M50 20 L60 80 L80 60 Z" fill="#4a5320" />
-                    <path d="M50 20 L40 80 L20 60 Z" fill="#4a5320" />
-                    <rect x="45" y="20" width="10" height="60" fill="#4a5320" />
-                    <ellipse cx="50" cy="35" rx="3" ry="8" fill="#888" />
-                    <!-- Propellers -->
-                    <circle cx="30" cy="45" r="5" fill="#111" />
-                    <circle cx="70" cy="45" r="5" fill="#111" />
-                    <circle cx="35" cy="65" r="5" fill="#111" />
-                    <circle cx="65" cy="65" r="5" fill="#111" />
-                </svg>
-                FIGHTER JET
-            </button>
-        </div>
-        
-        <button id="btn-start">INITIALIZE ENGINES</button>
-        
-        <div class="main-footer">
-            <div class="developer-support">
-                <h4>Support the Developer</h4>
-                <img src="img/qr.png" alt="Support QR Code" class="qr-code">
-                <p>UPI: 7357278264@axl</p>
+        <div class="menu-shell">
+            <div class="menu-left">
+                <div class="title-wrap">
+                    <h1 class="logo">BAMBOCRASH</h1>
+                    <p class="tagline">NEON FLOATING CITY &bull; AERIAL COMBAT</p>
+                </div>
+
+                <div class="menu-inputs">
+                    <input type="text" id="username-input" placeholder="ENTER CALLSIGN" maxlength="12" autocomplete="off">
+                </div>
+
+                <div class="room-actions">
+                    <button id="btn-quick-play" class="room-btn room-btn-primary" type="button">QUICK PLAY</button>
+                    <div class="room-btn-row">
+                        <button id="btn-create-room" class="room-btn room-btn-secondary" type="button">CREATE ROOM</button>
+                        <button id="btn-show-join" class="room-btn room-btn-accent" type="button">JOIN ROOM</button>
+                    </div>
+                </div>
+
+                <div id="join-room-panel" class="join-panel hidden">
+                    <div class="room-input-wrap">
+                        <input type="text" id="room-input" placeholder="6-CHAR CODE" maxlength="6" autocomplete="off">
+                        <span id="btn-clear-room">✕</span>
+                    </div>
+                    <button id="btn-join-room" class="room-btn room-btn-accent" type="button">JOIN</button>
+                </div>
+
+                <div id="room-error" class="room-error" aria-live="polite"></div>
+
+                <div class="menu-meta">
+                    <span class="copyright">&copy; Lakshya Bhandari</span>
+                    <button id="btn-toggle-support" type="button" class="support-pill">♥ Support Dev</button>
+                </div>
             </div>
-            <div class="copyright">
-                &copy; Lakshya Bhandari 
+
+            <div class="menu-right">
+                <div class="skin-preview-wrap">
+                    <canvas id="skin-preview-canvas"></canvas>
+                </div>
+                <div class="skin-selector">
+                    <button id="btn-skin-drone" class="skin-btn active" data-skin="drone" type="button">
+                        <svg viewBox="0 0 100 100">
+                            <rect x="28" y="40" width="44" height="20" fill="#2b3348" />
+                            <rect x="24" y="45" width="52" height="10" fill="#ff3366" />
+                            <ellipse cx="20" cy="34" rx="16" ry="5" fill="#00f2fe" opacity="0.85" />
+                            <ellipse cx="80" cy="34" rx="16" ry="5" fill="#00f2fe" opacity="0.85" />
+                        </svg>
+                        <span class="skin-name">DRONE</span>
+                        <span class="skin-role">Balanced</span>
+                        <span class="skin-special">⚡ EMP Blast</span>
+                    </button>
+                    <button id="btn-skin-bamboo" class="skin-btn" data-skin="bamboo" type="button">
+                        <svg viewBox="0 0 100 100">
+                            <path d="M30 80 Q50 40 70 80 Z" fill="#e6be4a" />
+                            <rect x="47" y="28" width="6" height="52" fill="#3ea85a" />
+                            <ellipse cx="50" cy="22" rx="40" ry="6" fill="#55ff88" opacity="0.8" />
+                        </svg>
+                        <span class="skin-name">BAMBOO COPTER</span>
+                        <span class="skin-role">Agile</span>
+                        <span class="skin-special">🛡 Blade Shield</span>
+                    </button>
+                    <button id="btn-skin-bat" class="skin-btn" data-skin="bat" type="button">
+                        <svg viewBox="0 0 100 100">
+                            <path d="M50 52 Q82 18 92 42 Q70 64 50 52 Z" fill="#6b21a8" />
+                            <path d="M50 52 Q18 18 8 42 Q30 64 50 52 Z" fill="#6b21a8" />
+                            <ellipse cx="50" cy="52" rx="7" ry="15" fill="#180d2e" />
+                            <path d="M46 38 L42 24 L50 35 Z" fill="#d4af37" />
+                            <path d="M54 38 L58 24 L50 35 Z" fill="#d4af37" />
+                        </svg>
+                        <span class="skin-name">ROYAL BAT</span>
+                        <span class="skin-role">Stealth</span>
+                        <span class="skin-special">🔊 Sonic Screech</span>
+                    </button>
+                    <button id="btn-skin-jet" class="skin-btn" data-skin="jet" type="button">
+                        <svg viewBox="0 0 100 100">
+                            <path d="M50 16 L64 80 L84 62 Z" fill="#3b4252" />
+                            <path d="M50 16 L36 80 L16 62 Z" fill="#3b4252" />
+                            <rect x="44" y="16" width="12" height="62" fill="#4c566a" />
+                            <ellipse cx="50" cy="36" rx="4" ry="10" fill="#00f2fe" />
+                            <rect x="43" y="76" width="14" height="8" fill="#ff5522" />
+                        </svg>
+                        <span class="skin-name">FIGHTER JET</span>
+                        <span class="skin-role">Fastest</span>
+                        <span class="skin-special">🚀 Homing Missiles</span>
+                    </button>
+                </div>
+
+                <div class="main-footer" id="support-card">
+                    <div class="developer-support">
+                        <h4>Support the Developer</h4>
+                        <img src="img/qr.png" alt="Support QR Code" class="qr-code">
+                        <p>UPI: 7357278264@axl</p>
+                    </div>
+                </div>
             </div>
         </div>
     </div>
-    
+
+    <!-- PRIVATE ROOM LOBBY OVERLAY -->
+    <div id="private-lobby" class="hidden">
+        <div class="lobby-card">
+            <div class="lobby-left">
+                <span class="lobby-badge">PRIVATE ROOM &bull; NO BOTS</span>
+                <div class="lobby-code" id="lobby-code">------</div>
+                <div class="lobby-share-row">
+                    <button id="btn-copy-code" type="button" class="lobby-util-btn">COPY</button>
+                    <button id="btn-share-code" type="button" class="lobby-util-btn">SHARE</button>
+                </div>
+                <p id="lobby-status" class="lobby-status">Waiting for players…</p>
+                <div id="lobby-error" class="room-error"></div>
+                <div class="lobby-btn-row">
+                    <button id="btn-lobby-start" type="button" class="room-btn room-btn-primary" disabled>START MATCH</button>
+                    <button id="btn-lobby-leave" type="button" class="room-btn room-btn-leave">LEAVE</button>
+                </div>
+            </div>
+            <div class="lobby-right">
+                <h3 class="lobby-list-title">PILOTS (<span id="lobby-player-count">1</span>/8)</h3>
+                <ul id="lobby-player-list"></ul>
+            </div>
+        </div>
+    </div>
+
     <script src="/socket.io/socket.io.js"></script>
-    <script type="module" src="js/main.js?v=2"></script>
+    <script type="module" src="js/main.js?v=5"></script>
 </body>
 </html>
