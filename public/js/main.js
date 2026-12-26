@@ -20,6 +20,7 @@ import { audio } from './game/Audio.js';
 import { input } from './game/Input.js';
 import { SocketManager } from './network/SocketManager.js';
 import { MobileJoystick } from './game/MobileJoystick.js';
+import { HudEditor } from './game/HudEditor.js';
 
 // SCENE & GOLDEN HOUR ATMOSPHERE
 const scene = new THREE.Scene();
@@ -260,10 +261,8 @@ if (btnFullscreen) {
     });
 }
 
-// CUSTOM HUD DRAG LOGIC
-const draggables = [
-    document.getElementById('action-buttons')
-];
+// CUSTOMIZABLE MOBILE HUD (9 independent controls: drag, size, opacity, save, cancel, reset)
+const hudEditor = new HudEditor();
 let isEditingHUD = false;
 
 // SETTINGS PANEL (Sensitivity, Button Size, Invert Up/Down)
@@ -315,21 +314,39 @@ function applyGraphicsQuality(q) {
         renderer.setPixelRatio(1);
         renderer.shadowMap.enabled = false;
         useBloom = false;
-        if (godRaysPass) godRaysPass.uniforms.uSamples.value = 0;
+        if (godRaysPass) {
+            godRaysPass.enabled = false;
+            godRaysPass.uniforms.uSamples.value = 0;
+        }
+        if (shockwavePass) shockwavePass.enabled = false;
+        camera.far = 420;
+        camera.updateProjectionMatrix();
         filmGrainEl?.classList.add('disabled');
     } else if (quality === 'medium') {
         renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
         renderer.shadowMap.enabled = false;
         useBloom = !!composer;
         if (bloomPass) bloomPass.strength = 0.22;
-        if (godRaysPass) godRaysPass.uniforms.uSamples.value = 16;
+        if (godRaysPass) {
+            godRaysPass.enabled = true;
+            godRaysPass.uniforms.uSamples.value = 16;
+        }
+        if (shockwavePass) shockwavePass.enabled = true;
+        camera.far = 680;
+        camera.updateProjectionMatrix();
         filmGrainEl?.classList.remove('disabled');
     } else {
         renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
         renderer.shadowMap.enabled = true;
         useBloom = !!composer;
         if (bloomPass) bloomPass.strength = 0.28;
-        if (godRaysPass) godRaysPass.uniforms.uSamples.value = 28;
+        if (godRaysPass) {
+            godRaysPass.enabled = true;
+            godRaysPass.uniforms.uSamples.value = 28;
+        }
+        if (shockwavePass) shockwavePass.enabled = true;
+        camera.far = 1000;
+        camera.updateProjectionMatrix();
         filmGrainEl?.classList.remove('disabled');
     }
 }
@@ -408,82 +425,22 @@ if (settingWorld) {
 const savedWorld = localStorage.getItem('bambocrash_world') || 'dark';
 applyWorld(savedWorld);
 
-const defaultGfx = localStorage.getItem('bambocrash_graphics') ||
-    (window.matchMedia('(pointer: coarse)').matches ? 'medium' : 'high');
+const isPhoneOrTouch = window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
+const defaultGfx = localStorage.getItem('bambocrash_graphics') || (isPhoneOrTouch ? 'low' : 'high');
 applyGraphicsQuality(defaultGfx);
 if (settingGraphics) {
     settingGraphics.addEventListener('change', () => applyGraphicsQuality(settingGraphics.value));
 }
 
-draggables.forEach(el => {
-    if (!el) return;
-    const saved = localStorage.getItem('hud_pos_' + el.id);
-    if (saved) {
-        try {
-            const { left, top } = JSON.parse(saved);
-            el.style.position = 'fixed';
-            el.style.left = left;
-            el.style.top = top;
-        } catch (e) {}
-    }
-});
-
 const btnEditHud = document.getElementById('btn-edit-hud');
 if (btnEditHud) {
     btnEditHud.addEventListener('click', () => {
-        isEditingHUD = !isEditingHUD;
-        btnEditHud.innerText = isEditingHUD ? 'SAVE HUD' : 'EDIT HUD';
-        draggables.forEach(el => {
-            if (!el) return;
-            if (isEditingHUD) {
-                el.classList.add('editing', 'draggable-hud');
-                setupDraggable(el);
-            } else {
-                el.classList.remove('editing', 'draggable-hud');
-                removeDraggable(el);
-            }
+        if (isEditingHUD) return;
+        isEditingHUD = true;
+        hudEditor.enter(() => {
+            isEditingHUD = false;
         });
     });
-}
-
-function setupDraggable(el) {
-    el._dragState = { isDown: false, startX: 0, startY: 0, cachedLeft: 0, cachedTop: 0 };
-    el._downHandler = (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        const pt = e.touches ? e.touches[0] : e;
-        const rect = el.getBoundingClientRect();
-        el._dragState = { isDown: true, startX: pt.clientX, startY: pt.clientY, cachedLeft: rect.left, cachedTop: rect.top };
-        el.style.position = 'fixed';
-    };
-    el._moveHandler = (e) => {
-        if (!el._dragState.isDown) return;
-        e.preventDefault();
-        const pt = e.touches ? e.touches[0] : e;
-        el.style.left = (el._dragState.cachedLeft + (pt.clientX - el._dragState.startX)) + 'px';
-        el.style.top = (el._dragState.cachedTop + (pt.clientY - el._dragState.startY)) + 'px';
-    };
-    el._upHandler = () => {
-        if (!el._dragState.isDown) return;
-        el._dragState.isDown = false;
-        localStorage.setItem('hud_pos_' + el.id, JSON.stringify({ left: el.style.left, top: el.style.top }));
-    };
-    el.addEventListener('touchstart', el._downHandler, { passive: false });
-    document.addEventListener('touchmove', el._moveHandler, { passive: false });
-    document.addEventListener('touchend', el._upHandler);
-    el.addEventListener('mousedown', el._downHandler);
-    document.addEventListener('mousemove', el._moveHandler);
-    document.addEventListener('mouseup', el._upHandler);
-}
-
-function removeDraggable(el) {
-    if (!el._downHandler) return;
-    el.removeEventListener('touchstart', el._downHandler);
-    document.removeEventListener('touchmove', el._moveHandler);
-    document.removeEventListener('touchend', el._upHandler);
-    el.removeEventListener('mousedown', el._downHandler);
-    document.removeEventListener('mousemove', el._moveHandler);
-    document.removeEventListener('mouseup', el._upHandler);
 }
 
 function pushKillFeed(killer, victim, pos = null) {
@@ -900,12 +857,33 @@ socketManager.socket.on('roundStart', () => {
     refreshScoreboard();
 });
 
+// Bots ON/OFF toggle under Quick Play (separate public arenas, remembered in localStorage)
+const btnToggleBots = document.getElementById('btn-toggle-bots');
+const botsToggleLabel = document.getElementById('bots-toggle-label');
+let botsEnabled = localStorage.getItem('bambocrash_bots') !== 'off';
+function applyBotsUI() {
+    if (btnToggleBots) {
+        btnToggleBots.classList.toggle('on', botsEnabled);
+        btnToggleBots.setAttribute('aria-pressed', botsEnabled ? 'true' : 'false');
+    }
+    if (botsToggleLabel) {
+        botsToggleLabel.innerText = botsEnabled ? 'BOTS: ON' : 'BOTS: OFF';
+    }
+}
+applyBotsUI();
+btnToggleBots?.addEventListener('click', () => {
+    audio.unlock();
+    botsEnabled = !botsEnabled;
+    localStorage.setItem('bambocrash_bots', botsEnabled ? 'on' : 'off');
+    applyBotsUI();
+});
+
 // Menu Buttons
 document.getElementById('btn-quick-play')?.addEventListener('click', () => {
     audio.unlock();
     showRoomError('');
     const { username, skin } = getMenuIdentity();
-    socketManager.quickPlay(username, skin, currentWorld);
+    socketManager.quickPlay(username, skin, currentWorld, botsEnabled);
 });
 
 document.getElementById('btn-create-room')?.addEventListener('click', () => {
@@ -1023,7 +1001,10 @@ function renderScene(dt = 0.016) {
     }
 }
 
-// Auto-FPS quality watchdog (auto-selects Medium/Low on mid-range phones if FPS drops below 28)
+// Auto-FPS quality watchdog + live FPS readout next to ping
+const fpsTextEl = document.getElementById('fps-text');
+let fpsDisplayAccum = 0;
+let fpsDisplayFrames = 0;
 let fpsSampleAccum = 0;
 let fpsSampleFrames = 0;
 let fpsAutoCheckCooldown = 4.0;
@@ -1032,6 +1013,17 @@ function animate() {
     requestAnimationFrame(animate);
     let rawDt = clock.getDelta();
     const dt = rawDt > 0.08 ? 0.08 : rawDt;
+
+    if (rawDt > 0 && rawDt < 0.5) {
+        fpsDisplayAccum += rawDt;
+        fpsDisplayFrames++;
+        if (fpsDisplayAccum >= 0.5) {
+            const fps = Math.round(fpsDisplayFrames / fpsDisplayAccum);
+            if (fpsTextEl) fpsTextEl.innerText = `${fps} FPS`;
+            fpsDisplayAccum = 0;
+            fpsDisplayFrames = 0;
+        }
+    }
 
     if (player && !gamePaused && rawDt > 0 && rawDt < 0.25) {
         if (fpsAutoCheckCooldown > 0) {
@@ -1043,11 +1035,11 @@ function animate() {
                 const avgFps = fpsSampleFrames / fpsSampleAccum;
                 fpsSampleAccum = 0;
                 fpsSampleFrames = 0;
-                const currentQ = localStorage.getItem('bambocrash_graphics') || 'high';
-                if (avgFps < 28 && currentQ !== 'low') {
+                const currentQ = localStorage.getItem('bambocrash_graphics') || 'low';
+                if (avgFps < 30 && currentQ !== 'low') {
                     const nextQ = currentQ === 'high' ? 'medium' : 'low';
                     applyGraphicsQuality(nextQ);
-                    fpsAutoCheckCooldown = 6.0;
+                    fpsAutoCheckCooldown = 5.0;
                     console.log(`[AutoGfx] Avg ${avgFps.toFixed(1)} FPS -> switched quality to ${nextQ}`);
                 }
             }

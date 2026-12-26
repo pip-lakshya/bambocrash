@@ -103,6 +103,8 @@
                 <span id="weather-badge">☀ CLEAR</span>
                 <span class="sep">|</span>
                 <span id="ping-text">--ms</span>
+                <span class="sep">|</span>
+                <span id="fps-text">-- FPS</span>
             </div>
 
             <!-- Top-Right: Mute, Scores & Pause -->
@@ -157,6 +159,24 @@
         </div>
 
         <button id="btn-fullscreen" title="Fullscreen" aria-label="Fullscreen">⛶</button>
+    </div>
+
+    <!-- FLOATING HUD EDITOR BAR (shown during Edit HUD mode) -->
+    <div id="hud-editor-bar" class="glass-panel hidden" role="toolbar" aria-label="HUD Editor">
+        <div class="hud-editor-title">EDIT: <span id="hud-edit-selected">Fire</span></div>
+        <div class="hud-editor-sliders">
+            <label>Size <span id="hud-edit-size-val">100%</span>
+                <input id="hud-edit-size" type="range" min="0.6" max="1.8" step="0.05" value="1.0">
+            </label>
+            <label>Opacity <span id="hud-edit-opacity-val">100%</span>
+                <input id="hud-edit-opacity" type="range" min="0.25" max="1.0" step="0.05" value="1.0">
+            </label>
+        </div>
+        <div class="hud-editor-actions">
+            <button id="btn-hud-reset" type="button" class="hud-ed-btn hud-ed-reset">RESET HUD</button>
+            <button id="btn-hud-cancel" type="button" class="hud-ed-btn hud-ed-cancel">CANCEL</button>
+            <button id="btn-hud-save" type="button" class="hud-ed-btn hud-ed-save">SAVE</button>
+        </div>
     </div>
 
     <!-- PAUSE & SETTINGS MENU -->
@@ -233,6 +253,10 @@
 
                 <div class="room-actions">
                     <button id="btn-quick-play" class="room-btn room-btn-primary" type="button">QUICK PLAY</button>
+                    <button id="btn-toggle-bots" class="bots-toggle-btn on" type="button" aria-pressed="true">
+                        <span class="bots-dot"></span>
+                        <span id="bots-toggle-label">BOTS: ON</span>
+                    </button>
                     <div class="room-btn-row">
                         <button id="btn-create-room" class="room-btn room-btn-secondary" type="button">CREATE ROOM</button>
                         <button id="btn-show-join" class="room-btn room-btn-accent" type="button">JOIN ROOM</button>

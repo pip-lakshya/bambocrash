@@ -153,9 +153,10 @@ export class VolumetricClouds {
 
     setQuality(quality) {
         this.quality = quality;
-        const maxVisible = quality === 'low' ? 10 : quality === 'medium' ? 18 : this.clouds.length;
+        // Disable volumetric clouds completely on Low for smooth 30+ FPS on phones
+        const maxVisible = quality === 'low' ? 0 : quality === 'medium' ? 14 : this.clouds.length;
         this.cloudMat.uniforms.uDetail.value = quality === 'low' ? 0.0 : 1.0;
-        this.cloudMat.uniforms.uOpacity.value = quality === 'low' ? 0.42 : 0.56;
+        this.cloudMat.uniforms.uOpacity.value = quality === 'low' ? 0.0 : 0.56;
         for (const c of this.clouds) {
             c.group.visible = c.index < maxVisible;
         }

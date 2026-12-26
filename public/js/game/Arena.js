@@ -241,6 +241,9 @@ export class Arena {
         if (this.voronoiFracture) {
             this.voronoiFracture.setQuality(quality);
         }
+        // Hide interior mapping quads on Low quality for smooth mobile FPS
+        const showInterior = this.world === 'dark' && quality !== 'low';
+        for (const wm of this.interiorMeshes) wm.visible = showInterior;
     }
 
     /** Switch between 'festive' (The Festive Village) and 'dark' (The World of Dark) instantaneously. */
@@ -252,13 +255,17 @@ export class Arena {
         if (this.classicMistGroup) this.classicMistGroup.visible = !isDark;
         if (this.classicCloudGroup) this.classicCloudGroup.visible = !isDark;
         if (this.volumetricClouds) {
+            const vcMax = (isDark && this.quality !== 'low')
+                ? (this.quality === 'medium' ? 14 : this.volumetricClouds.clouds.length)
+                : 0;
             this.volumetricClouds.clouds.forEach(c => {
-                c.group.visible = isDark && c.index < (this.quality === 'low' ? 10 : this.quality === 'medium' ? 18 : this.volumetricClouds.clouds.length);
+                c.group.visible = c.index < vcMax;
             });
         }
         for (const rock of this.islandRocks) rock.visible = isDark;
         for (const crocks of this.classicIslandRocks) crocks.visible = !isDark;
-        for (const wm of this.interiorMeshes) wm.visible = isDark;
+        const showInterior = isDark && this.quality !== 'low';
+        for (const wm of this.interiorMeshes) wm.visible = showInterior;
 
         // Restore crisp bright classic bamboo/rock materials in The Festive Village
         const targetBamboo = isDark ? this.bambooMat : this.classicBambooMat;
@@ -316,6 +323,7 @@ export class Arena {
             metalness: 0.08
         });
         this.bambooMeshes = [];
+        this.bambooMatrices = [];
         this.rockMeshes = [];
 
         // Grainy triplanar PBR materials (The World of Dark — subtle rim emissive keeps pillars readable!)
@@ -385,6 +393,16 @@ export class Arena {
         ];
 
         islands.forEach((cfg, idx) => this.buildFloatingIsland(cfg, idx));
+
+        // Merge all repeated island bamboo stalks into ONE InstancedMesh (78 draw calls -> 1!)
+        if (this.bambooMatrices.length > 0) {
+            const instGeo = new THREE.CylinderGeometry(0.45, 0.6, 1.0, 6);
+            this.bambooInstancedMesh = new THREE.InstancedMesh(instGeo, this.bambooMat, this.bambooMatrices.length);
+            this.bambooMatrices.forEach((m, i) => this.bambooInstancedMesh.setMatrixAt(i, m));
+            this.bambooInstancedMesh.instanceMatrix.needsUpdate = true;
+            this.scene.add(this.bambooInstancedMesh);
+            this.bambooMeshes.push(this.bambooInstancedMesh);
+        }
 
         const bridgePairs = [
             [0, 1], [0, 2], [0, 3], [0, 4],
@@ -465,15 +483,16 @@ export class Arena {
             group.add(pad);
         }
 
-        // Textured bamboo stalks
+        // Collect repeated bamboo stalk transforms for single-draw-call InstancedMesh
+        const dummy = new THREE.Object3D();
         for (let i = 0; i < 5 + (idx % 3); i++) {
             const ang = (i / (5 + (idx % 3))) * Math.PI * 2 + this.rand() * 0.4;
             const d = cfg.r * (0.68 + this.rand() * 0.16);
             const sh = 6 + this.rand() * 10;
-            const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.6, sh, 6), this.bambooMat);
-            stalk.position.set(Math.cos(ang) * d, 1.5 + sh * 0.5, Math.sin(ang) * d);
-            group.add(stalk);
-            this.bambooMeshes.push(stalk);
+            dummy.position.set(cfg.x + Math.cos(ang) * d, cfg.y + 1.5 + sh * 0.5, cfg.z + Math.sin(ang) * d);
+            dummy.scale.set(1, sh, 1);
+            dummy.updateMatrix();
+            this.bambooMatrices.push(dummy.matrix.clone());
         }
 
         // Destructible Pagoda Tower
@@ -865,8 +884,14 @@ export class Arena {
             wf.foam.material.opacity = 0.35 + Math.abs(Math.sin(this.time * 6 + wf.phase)) * 0.3;
         }
 
+        const cullDistSq = this.quality === 'low' ? 280 * 280 : this.quality === 'medium' ? 420 * 420 : Infinity;
         for (const b of this.breakables) {
             if (!b.active) continue;
+            if (camera) {
+                const far = b.mesh.position.distanceToSquared(camera.position) > cullDistSq;
+                b.mesh.visible = !far;
+                if (far) continue;
+            }
             b.body.rotation.y += 1.4 * dt;
             b.frame.rotation.x += 0.9 * dt;
             b.mesh.position.y = b.baseY + Math.sin(this.time * 2.2 + b.phase) * 1.1;

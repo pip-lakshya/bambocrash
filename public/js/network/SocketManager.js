@@ -17,10 +17,12 @@ export class SocketManager {
         this.botCount = 0;
 
         this.lastEmitTime = 0;
-        this.emitInterval = 50; // 20Hz throttled network updates
+        this.emitInterval = 50; // Fixed 20Hz network updates (20 per second)
         this.inputSeq = 0;
         this.lastServerAck = 0;
-        this.interpolationDelay = 100; // ms
+        this.pendingInputs = [];
+        this.interpolationDelay = 100; // ms smooth remote player buffer
+        this._lastSentState = null;
 
         this.setupEvents();
 
@@ -29,10 +31,10 @@ export class SocketManager {
         }, 2000);
     }
 
-    quickPlay(username, skin, world = 'festive') {
+    quickPlay(username, skin, world = 'festive', botsEnabled = true) {
         this.username = username;
         this.skin = skin;
-        this.socket.emit('quickPlay', { username, skin, world });
+        this.socket.emit('quickPlay', { username, skin, world, bots: !!botsEnabled });
     }
 
     createRoom(username, skin, world = 'festive') {
@@ -161,6 +163,10 @@ export class SocketManager {
 
         this.socket.on('moveAck', (seq) => {
             this.lastServerAck = seq;
+            // Drop acknowledged client-side prediction entries
+            while (this.pendingInputs.length > 0 && this.pendingInputs[0].seq <= seq) {
+                this.pendingInputs.shift();
+            }
         });
     }
 
@@ -206,6 +212,7 @@ export class SocketManager {
             visualGroup: graphics.visualGroup,
             rotors: graphics.rotors,
             wings: graphics.wings,
+            batController: graphics.batController || null,
             shieldRing: graphics.shieldRing,
             config,
             username: playerInfo.username,
@@ -268,6 +275,16 @@ export class SocketManager {
                 pInfo.wings[0].rotation.z = Math.sin(animTime * 15) * 0.6;
                 pInfo.wings[1].rotation.z = -Math.sin(animTime * 15) * 0.6;
             }
+            if (pInfo.batController) {
+                const spd = pInfo.snapshots.length > 0 ? pInfo.snapshots[pInfo.snapshots.length - 1].vel.length() : 0;
+                const bank = pInfo.snapshots.length > 0 ? pInfo.snapshots[pInfo.snapshots.length - 1].bankZ : 0;
+                pInfo.batController.update(dt, {
+                    isBoosting: spd > 58,
+                    isGliding: false,
+                    bankZ: bank,
+                    hitAmount: 0
+                });
+            }
 
             if (pInfo.shieldRing) {
                 pInfo.shieldRing.visible = pInfo.shield;
@@ -301,30 +318,48 @@ export class SocketManager {
         if (!this.roomCode) return;
         const now = performance.now();
         if (now - this.lastEmitTime < this.emitInterval) return;
-        this.lastEmitTime = now;
+        this.lastEmitTime += this.emitInterval;
+        if (now - this.lastEmitTime > this.emitInterval * 2) {
+            this.lastEmitTime = now;
+        }
+
+        // Compact fixed-precision payload at 20Hz (smaller packets = less mobile latency/GC)
+        const px = Math.round(player.mesh.position.x * 10) / 10;
+        const py = Math.round(player.mesh.position.y * 10) / 10;
+        const pz = Math.round(player.mesh.position.z * 10) / 10;
+        const rx = Math.round(player.pitchX * 100) / 100;
+        const ry = Math.round(player.mesh.rotation.y * 100) / 100;
+        const rz = Math.round(player.bankZ * 100) / 100;
+        const vx = Math.round(player.velocity.x * 10) / 10;
+        const vy = Math.round(player.velocity.y * 10) / 10;
+        const vz = Math.round(player.velocity.z * 10) / 10;
+        const hp = Math.round(player.health);
+        const st = player.stealthTime > 0;
+        const sh = player.shieldTime > 0;
+
+        // Skip duplicate idle packets when nothing changed
+        const prev = this._lastSentState;
+        if (prev &&
+            prev.px === px && prev.py === py && prev.pz === pz &&
+            prev.ry === ry && prev.hp === hp && prev.st === st && prev.sh === sh &&
+            vx === 0 && vy === 0 && vz === 0) {
+            return;
+        }
+
         this.inputSeq++;
+        this._lastSentState = { px, py, pz, ry, hp, st, sh };
+        this.pendingInputs.push({ seq: this.inputSeq, px, py, pz, t: now });
+        if (this.pendingInputs.length > 30) this.pendingInputs.shift();
 
         this.socket.emit('playerMovement', {
             id: this.socket.id,
             seq: this.inputSeq,
-            health: player.health,
-            stealth: player.stealthTime > 0,
-            shield: player.shieldTime > 0,
-            position: {
-                x: Number(player.mesh.position.x.toFixed(2)),
-                y: Number(player.mesh.position.y.toFixed(2)),
-                z: Number(player.mesh.position.z.toFixed(2))
-            },
-            rotation: {
-                x: Number(player.pitchX.toFixed(3)),
-                y: Number(player.mesh.rotation.y.toFixed(3)),
-                z: Number(player.bankZ.toFixed(3))
-            },
-            velocity: {
-                x: Number(player.velocity.x.toFixed(2)),
-                y: Number(player.velocity.y.toFixed(2)),
-                z: Number(player.velocity.z.toFixed(2))
-            }
+            health: hp,
+            stealth: st,
+            shield: sh,
+            position: { x: px, y: py, z: pz },
+            rotation: { x: rx, y: ry, z: rz },
+            velocity: { x: vx, y: vy, z: vz }
         });
     }
 

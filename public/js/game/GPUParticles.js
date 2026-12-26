@@ -130,7 +130,7 @@ export class GPUParticleSystem {
     }
 
     setQuality(quality) {
-        this.activeLimit = quality === 'low' ? 450 : quality === 'medium' ? 950 : this.maxParticles;
+        this.activeLimit = quality === 'low' ? 300 : quality === 'medium' ? 850 : this.maxParticles;
         this.material.uniforms.uPixelRatio.value = quality === 'low' ? 1.0 : Math.min(window.devicePixelRatio || 1, 1.5);
     }
 

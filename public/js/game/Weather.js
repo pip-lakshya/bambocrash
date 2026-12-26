@@ -62,7 +62,7 @@ export class WeatherSystem {
 
     setQuality(quality) {
         this.quality = quality;
-        this.activeCount = quality === 'low' ? 160 : quality === 'medium' ? 340 : this.rainCount;
+        this.activeCount = quality === 'low' ? 120 : quality === 'medium' ? 300 : this.rainCount;
         this.rainLines.geometry.setDrawRange(0, this.activeCount * 2);
     }
 

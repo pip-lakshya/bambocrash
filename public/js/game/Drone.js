@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { input } from './Input.js';
 import { getSkinConfig } from './skins.js';
 import { getPBRTextures } from './Textures.js';
+import { createRoyalBat } from './RoyalBat.js';
 
 export function createDroneMesh(skin = 'drone') {
     const pbr = getPBRTextures();
@@ -12,6 +13,7 @@ export function createDroneMesh(skin = 'drone') {
     const rotors = [];
     const wings = [];
     const thrusters = [];
+    let batController = null;
 
     if (skin === 'bamboo') {
         const bambooMat = new THREE.MeshStandardMaterial({
@@ -98,87 +100,17 @@ export function createDroneMesh(skin = 'drone') {
         thrusters.push(thr);
 
     } else if (skin === 'bat') {
-        const furMat = new THREE.MeshStandardMaterial({
-            map: pbr.stone.map,
-            roughnessMap: pbr.stone.roughnessMap,
-            color: 0x5c268e,
-            roughness: 0.88,
-            metalness: 0.12
-        });
-        const membraneMat = new THREE.MeshStandardMaterial({
-            color: 0x451672,
-            roughness: 0.62,
-            metalness: 0.22,
-            transparent: true,
-            opacity: 0.92,
-            side: THREE.DoubleSide
-        });
-        const goldMat = new THREE.MeshStandardMaterial({ color: 0xefc958, metalness: 0.85, roughness: 0.22 });
-        const neonMat = new THREE.MeshBasicMaterial({ color: 0xd966ff });
+        // Realistic Royal Bat (loads public/models/bat.glb via GLTFLoader, or falls back to connected SkinnedMesh)
+        const bat = createRoyalBat();
+        visualGroup.add(bat.group);
+        batController = bat.batController;
 
-        // Furred torso & chest ruff
-        const body = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.92, 3.2, 10).rotateX(Math.PI / 2), furMat);
-        body.castShadow = true;
-        visualGroup.add(body);
-
-        const chestRuff = new THREE.Mesh(new THREE.DodecahedronGeometry(0.85, 0), furMat);
-        chestRuff.position.set(0, 0.05, -0.95);
-        visualGroup.add(chestRuff);
-
-        const head = new THREE.Mesh(new THREE.DodecahedronGeometry(0.76, 0), furMat);
-        head.position.set(0, 0.26, -1.85);
-        visualGroup.add(head);
-
-        // Glowing eyes
-        const eyeGeo = new THREE.SphereGeometry(0.14, 8, 8);
-        const eyeL = new THREE.Mesh(eyeGeo, neonMat);
-        eyeL.position.set(-0.28, 0.36, -2.42);
-        const eyeR = new THREE.Mesh(eyeGeo, neonMat);
-        eyeR.position.set(0.28, 0.36, -2.42);
-        visualGroup.add(eyeL, eyeR);
-
-        // Royal gold-rimmed ears
-        const earGeo = new THREE.ConeGeometry(0.24, 0.85, 5);
-        const ear1 = new THREE.Mesh(earGeo, goldMat);
-        ear1.position.set(0.42, 0.98, -1.8);
-        ear1.rotation.z = -0.28;
-        const ear2 = new THREE.Mesh(earGeo, goldMat);
-        ear2.position.set(-0.42, 0.98, -1.8);
-        ear2.rotation.z = 0.28;
-        visualGroup.add(ear1, ear2);
-
-        // Flapping sculpted membrane wings with glowing bone edge
-        const buildWing = (side) => {
-            const wGroup = new THREE.Group();
-            wGroup.position.set(side * 0.45, 0.06, 0);
-            const membrane = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.07, 1.9), membraneMat);
-            membrane.position.set(side * 1.8, 0, 0.12);
-            const bone = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 3.8, 6).rotateZ(Math.PI / 2), goldMat);
-            bone.position.set(side * 1.85, 0.04, -0.82);
-            const trim = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.09, 0.14), neonMat);
-            trim.position.set(side * 1.8, 0.02, -0.78);
-            const tip = new THREE.Mesh(new THREE.ConeGeometry(0.7, 1.25, 4).rotateZ(side * -Math.PI / 2), goldMat);
-            tip.position.set(side * 3.85, 0, 0.12);
-            // Fanning articulated wing finger ribs for richer PBR silhouette
-            const ribGeo = new THREE.CylinderGeometry(0.04, 0.055, 1.9, 5).rotateX(Math.PI / 2);
-            [1.0, 2.0, 3.0].forEach((rx, idx) => {
-                const rib = new THREE.Mesh(ribGeo, goldMat);
-                rib.position.set(side * rx, 0.04, 0.12);
-                rib.rotation.y = side * (-0.18 + idx * 0.16);
-                wGroup.add(rib);
-            });
-            wGroup.add(membrane, bone, trim, tip);
-            return wGroup;
-        };
-
-        const wing1 = buildWing(1);
-        const wing2 = buildWing(-1);
-        visualGroup.add(wing1, wing2);
-        wings.push(wing1, wing2);
-
-        const thr = new THREE.Mesh(new THREE.ConeGeometry(0.32, 1.7, 6).rotateX(Math.PI / 2),
-            new THREE.MeshBasicMaterial({ color: 0xc055ff, transparent: true, opacity: 0.85 }));
-        thr.position.set(0, 0, 2.2);
+        // Subtle rear engine mist only when boosting/flying (no flat purple lines or floating shapes)
+        const thr = new THREE.Mesh(
+            new THREE.ConeGeometry(0.18, 0.9, 6).rotateX(Math.PI / 2),
+            new THREE.MeshBasicMaterial({ color: 0x9b5de5, transparent: true, opacity: 0.42, depthWrite: false })
+        );
+        thr.position.set(0, -0.04, 1.55);
         visualGroup.add(thr);
         thrusters.push(thr);
 
@@ -390,7 +322,7 @@ export function createDroneMesh(skin = 'drone') {
     mesh.add(shieldRing);
 
     mesh.scale.set(1.4, 1.4, 1.4);
-    return { mesh, visualGroup, rotors, wings, thrusters, shieldRing };
+    return { mesh, visualGroup, rotors, wings, thrusters, shieldRing, batController };
 }
 
 export class Drone {
@@ -406,6 +338,7 @@ export class Drone {
         this.wings = graphics.wings;
         this.thrusters = graphics.thrusters;
         this.shieldRing = graphics.shieldRing;
+        this.batController = graphics.batController || null;
 
         this.scene.add(this.mesh);
 
@@ -586,6 +519,17 @@ export class Drone {
             const flapForce = this.isBoosting ? 24 : 15;
             this.wings[0].rotation.z = Math.sin(nowSec * flapForce) * 0.62;
             this.wings[1].rotation.z = -Math.sin(nowSec * flapForce) * 0.62;
+        }
+        if (this.batController) {
+            const speedMagNow = this.velocity.length();
+            const isGliding = !this.isBoosting && speedMagNow > 18 && Math.abs(this.currentThrustInput) < 0.25;
+            const hitAmount = Math.min(1, this.damageAnimTime / 0.28);
+            this.batController.update(dt, {
+                isBoosting: this.isBoosting,
+                isGliding,
+                bankZ: this.bankZ,
+                hitAmount
+            });
         }
 
         if (this.specialCooldown > 0) this.specialCooldown = Math.max(0, this.specialCooldown - dt);

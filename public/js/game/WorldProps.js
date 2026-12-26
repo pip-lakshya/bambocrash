@@ -300,11 +300,13 @@ export class WorldProps {
 
     setQuality(quality) {
         this.quality = quality;
-        const maxLanterns = quality === 'low' ? 18 : quality === 'medium' ? 32 : this.lanterns.length;
+        const maxLanterns = quality === 'low' ? 12 : quality === 'medium' ? 28 : this.lanterns.length;
         for (const l of this.lanterns) {
             l.mesh.visible = l.index < maxLanterns;
         }
-        const maxWyverns = quality === 'low' ? 3 : quality === 'medium' ? 5 : this.wyverns.length;
+        const maxDragons = quality === 'low' ? 1 : quality === 'medium' ? 2 : this.dragons.length;
+        this.dragons.forEach((d, i) => { d.root.visible = i < maxDragons; });
+        const maxWyverns = quality === 'low' ? 2 : quality === 'medium' ? 4 : this.wyverns.length;
         this.wyverns.forEach((w, i) => { w.root.visible = i < maxWyverns; });
     }
 
@@ -312,8 +314,9 @@ export class WorldProps {
         this.time += dt;
 
         if (this.world === 'dark') {
-            // Animate soaring Shadow Sky Dragons
+            // Animate soaring Shadow Sky Dragons (skip hidden ones on Low/Med!)
             for (const d of this.dragons) {
+                if (!d.root.visible) continue;
                 const { radius, height, speed, phase, dir } = d.cfg;
                 const a = this.time * speed * dir + phase;
                 const x = Math.cos(a) * radius;

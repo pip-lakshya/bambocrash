@@ -61,6 +61,9 @@ export class SkinPreview {
             this.current.wings[0].rotation.z = Math.sin(t * 10) * 0.52;
             this.current.wings[1].rotation.z = -Math.sin(t * 10) * 0.52;
         }
+        if (this.current.batController) {
+            this.current.batController.update(dt, { isBoosting: false, isGliding: false, bankZ: 0, hitAmount: 0 });
+        }
         this.renderer.render(this.scene, this.camera);
     }
 }

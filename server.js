@@ -24,6 +24,7 @@ const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // No 0/O or 1/I
 const CODE_REGEX = /^[A-HJ-NP-Z2-9]{6}$/;
 const MAX_PLAYERS_PER_ROOM = 8;
 const PUBLIC_ROOM_CODE = 'PUBLIC';
+const PUBLIC_NOBOTS_ROOM_CODE = 'PUB_PVP';
 const PUBLIC_MIN_FIGHTERS = 4;
 const ROUND_DURATION = 180;
 
@@ -45,11 +46,13 @@ function randomWindForWeather(mode) {
     return { x: (Math.random() - 0.5) * 4, z: (Math.random() - 0.5) * 4 };
 }
 
-function ensurePublicRoom() {
-    if (!roomsState[PUBLIC_ROOM_CODE]) {
-        roomsState[PUBLIC_ROOM_CODE] = {
-            code: PUBLIC_ROOM_CODE,
+function ensurePublicRoom(botsEnabled = true) {
+    const code = botsEnabled ? PUBLIC_ROOM_CODE : PUBLIC_NOBOTS_ROOM_CODE;
+    if (!roomsState[code]) {
+        roomsState[code] = {
+            code,
             mode: 'public',
+            botsEnabled: !!botsEnabled,
             hostId: null,
             status: 'playing',
             roundTime: ROUND_DURATION,
@@ -64,7 +67,7 @@ function ensurePublicRoom() {
             destructibles: {}
         };
     }
-    return roomsState[PUBLIC_ROOM_CODE];
+    return roomsState[code];
 }
 
 function generateUniqueRoomCode() {
@@ -98,7 +101,7 @@ function getRoomPlayerCount(roomCode) {
 }
 
 function getBotCountForRoom(room) {
-    if (!room || room.mode !== 'public') return 0; // Bots strictly public-only
+    if (!room || room.mode !== 'public' || room.botsEnabled === false) return 0; // Bots strictly public-bots arena only
     const humanCount = getRoomPlayerCount(room.code);
     return Math.max(0, PUBLIC_MIN_FIGHTERS - humanCount);
 }
@@ -250,9 +253,10 @@ app.get('/api/scores', (req, res) => {
 io.on('connection', (socket) => {
     console.log('a user connected: ' + socket.id);
 
-    // 1. QUICK PLAY -> common public room (bots allowed)
+    // 1. QUICK PLAY -> separate public arenas for Bots ON vs Bots OFF
     socket.on('quickPlay', (data = {}) => {
-        const room = ensurePublicRoom();
+        const botsEnabled = data.bots !== false;
+        const room = ensurePublicRoom(botsEnabled);
         const currentCount = getRoomPlayerCount(room.code);
         // If this socket isn't already in this room, enforce 8-player cap
         if (!players[socket.id] || players[socket.id].room !== room.code) {
