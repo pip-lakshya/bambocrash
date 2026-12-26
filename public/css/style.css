@@ -1259,7 +1259,7 @@ canvas {
 
 .skin-preview-wrap {
     width: 100%;
-    height: clamp(68px, 19vmin, 118px);
+    height: clamp(104px, 26vmin, 168px);
     background: radial-gradient(circle at 50% 60%, rgba(0, 242, 254, 0.14), rgba(10, 12, 32, 0.45));
     border: 1px solid rgba(0, 242, 254, 0.3);
     border-radius: 12px;

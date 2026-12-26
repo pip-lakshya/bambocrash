@@ -4,6 +4,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GodRaysShader, ShockwaveShader } from './game/PostFXShaders.js';
 
 import { Drone } from './game/Drone.js';
@@ -39,6 +40,13 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.32;
+
+// Environment map so metallic Fighter Jet & reflective glass canopy show crisp highlights!
+try {
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmrem.dispose();
+} catch (_) {}
 
 // TONED-DOWN BLOOM + CREPUSCULAR GOD RAYS + SHOCKWAVE DISTORTION (with safe fallback)
 let composer = null;
@@ -1113,22 +1121,68 @@ function animate() {
         screenShakeTime = Math.max(screenShakeTime, 0.14);
     });
 
-    // Tower/island collisions
-    if (arena.checkCollision(player.mesh)) {
-        player.mesh.position.copy(oldPos);
-        player.velocity.multiplyScalar(-0.35);
-
+    // Swept normal-based tower, pillar, island & mountain collisions (no sticking or boost tunneling!)
+    const hitInfo = arena.resolveSweptCollision(oldPos, player.mesh.position, player.velocity, 2.4, 0.30);
+    if (hitInfo) {
+        const impactSpd = hitInfo.impactSpeed;
         const now = performance.now() / 1000;
-        if (now - player.lastHit > 0.9 && player.shieldTime <= 0) {
-            player.health -= 10;
-            player.lastHit = now;
-            audio.playDamage();
-            triggerDamageFlash(0.32);
-            effects.spawnHitSparks(player.mesh.position, 0xff8822, 10);
-            if (player.health <= 0) {
-                localDeaths++;
-                effects.spawnExplosion(player.mesh.position.clone(), 0xff5522, 30);
-                respawnPlayer();
+        const cooldownOk = (now - player.lastHit) > 0.85;
+
+        // Visible obstacle cracks & chips where hit
+        arena.spawnCrackMark(hitInfo.point, hitInfo.normal);
+
+        if (impactSpd >= 58) {
+            // HARD CRASH: spin out, smoke, broken pieces, big shake, HP damage, vibration, auto-stabilize <= 1.5s
+            effects.spawnHitSparks(hitInfo.point, 0xffaa33, 18);
+            effects.spawnBreakDebris(hitInfo.point, 0x7c6a58, 12);
+            effects.spawnSmoke(hitInfo.point, 3, 1.8);
+            screenShakeTime = Math.max(screenShakeTime, 0.42);
+            screenShakePower = 0.95;
+            if (cooldownOk) {
+                player.lastHit = now;
+                player.triggerCrashFeedback('hard');
+                if (navigator.vibrate) navigator.vibrate([70, 35, 110]);
+                if (player.shieldTime <= 0) {
+                    const dmg = Math.min(24, Math.round(10 + (impactSpd - 58) * 0.25));
+                    player.health -= dmg;
+                    audio.playDamage();
+                    triggerDamageFlash(0.45);
+                    if (player.health <= 0) {
+                        localDeaths++;
+                        effects.spawnExplosion(player.mesh.position.clone(), 0xff5522, 30);
+                        respawnPlayer();
+                    }
+                }
+            }
+        } else if (impactSpd >= 28) {
+            // MEDIUM HIT: bounce, debris, wobble, 0.5s reduced control
+            effects.spawnHitSparks(hitInfo.point, 0xff9922, 12);
+            effects.spawnBreakDebris(hitInfo.point, 0x7c6a58, 6);
+            screenShakeTime = Math.max(screenShakeTime, 0.20);
+            screenShakePower = 0.48;
+            if (cooldownOk) {
+                player.lastHit = now;
+                player.triggerCrashFeedback('medium');
+                audio.playHit(hitInfo.point, camera);
+                if (player.shieldTime <= 0) {
+                    player.health -= 5;
+                    triggerDamageFlash(0.2);
+                    if (player.health <= 0) {
+                        localDeaths++;
+                        effects.spawnExplosion(player.mesh.position.clone(), 0xff5522, 30);
+                        respawnPlayer();
+                    }
+                }
+            }
+        } else {
+            // LIGHT TOUCH: sparks, scrape sound, tiny shake (no HP loss)
+            effects.spawnHitSparks(hitInfo.point, 0xffe082, 6);
+            screenShakeTime = Math.max(screenShakeTime, 0.08);
+            screenShakePower = 0.16;
+            if (cooldownOk) {
+                player.lastHit = now;
+                player.triggerCrashFeedback('light');
+                audio.playHit(hitInfo.point, camera);
             }
         }
     }

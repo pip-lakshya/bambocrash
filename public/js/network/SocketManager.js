@@ -213,6 +213,8 @@ export class SocketManager {
             rotors: graphics.rotors,
             wings: graphics.wings,
             batController: graphics.batController || null,
+            jetController: graphics.jetController || null,
+            droneController: graphics.droneController || null,
             shieldRing: graphics.shieldRing,
             config,
             username: playerInfo.username,
@@ -283,6 +285,24 @@ export class SocketManager {
                     isGliding: false,
                     bankZ: bank,
                     hitAmount: 0
+                });
+            }
+            if (pInfo.jetController) {
+                const snap = pInfo.snapshots.length > 0 ? pInfo.snapshots[pInfo.snapshots.length - 1] : null;
+                const spd = snap ? snap.vel.length() : 0;
+                pInfo.jetController.update(dt, {
+                    isBoosting: spd > 58,
+                    turn: snap ? -snap.bankZ * 1.4 : 0,
+                    pitch: snap ? -snap.pitchX * 1.4 : 0,
+                    specialCooldown: 0
+                });
+            }
+            if (pInfo.droneController) {
+                const snap = pInfo.snapshots.length > 0 ? pInfo.snapshots[pInfo.snapshots.length - 1] : null;
+                pInfo.droneController.update(dt, {
+                    turn: snap ? -snap.bankZ * 1.2 : 0,
+                    pitch: snap ? -snap.pitchX * 1.2 : 0,
+                    specialCooldown: 0
                 });
             }
 

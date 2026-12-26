@@ -213,20 +213,34 @@ export class AIBotSystem {
             const oldPos = b.mesh.position.clone();
             b.mesh.position.addScaledVector(b.velocity, dt);
 
+            // Swept normal-based obstacle collisions + crash feedback (same physics as player!)
+            const botHit = arena.resolveSweptCollision(oldPos, b.mesh.position, b.velocity, 2.4, 0.30);
+            if (botHit) {
+                const spd = botHit.impactSpeed;
+                arena.spawnCrackMark(botHit.point, botHit.normal);
+                if (effects) {
+                    if (spd >= 58) {
+                        effects.spawnHitSparks(botHit.point, 0xffaa33, 12);
+                        effects.spawnSmoke(botHit.point, 2, 1.5);
+                        b.stunTime = Math.max(b.stunTime, 1.1);
+                        b.health -= 10;
+                    } else if (spd >= 28) {
+                        effects.spawnHitSparks(botHit.point, 0xff9922, 8);
+                        b.stunTime = Math.max(b.stunTime, 0.45);
+                    } else {
+                        effects.spawnHitSparks(botHit.point, 0xffe082, 4);
+                    }
+                }
+            }
+
             // Banking
             b.visualGroup.rotation.z = THREE.MathUtils.lerp(b.visualGroup.rotation.z, Math.max(-0.5, Math.min(0.5, -diff * 0.8)), dt * 5);
 
-            // Keep inside bounds & bounce off towers
+            // Keep inside bounds (obstacles already handled via swept normal push-out & slide above!)
             const bounds = 215;
             if (Math.abs(b.mesh.position.x) > bounds) b.mesh.position.x = Math.sign(b.mesh.position.x) * bounds;
             if (Math.abs(b.mesh.position.z) > bounds) b.mesh.position.z = Math.sign(b.mesh.position.z) * bounds;
             b.mesh.position.y = Math.max(10, Math.min(82, b.mesh.position.y));
-
-            if (arena.checkCollision(b.mesh)) {
-                b.mesh.position.copy(oldPos);
-                b.mesh.position.y = Math.min(80, b.mesh.position.y + 8 * dt);
-                b.velocity.multiplyScalar(-0.4);
-            }
 
             // Occasional trail
             if (effects && Math.random() < 0.12) {

@@ -504,7 +504,17 @@ export class Arena {
                 new THREE.Vector3(cfg.x - 8.5, cfg.y, cfg.z - 8.5),
                 new THREE.Vector3(cfg.x + 8.5, cfg.y + cfg.towerH + 6, cfg.z + 8.5)
             );
-            this.obstacles.push({ mesh: towerGroup, box: towerBox, x: cfg.x, z: cfg.z, r: 9.5, type: 'tower', structId: towerId });
+            this.obstacles.push({
+            mesh: towerGroup,
+            box: towerBox,
+            x: cfg.x,
+            y: cfg.y,
+            z: cfg.z,
+            r: 6.8, // Matches visible tapered pagoda base half-width
+            height: cfg.towerH + 4,
+            type: 'tower',
+            structId: towerId
+        });
             this.destructibles.set(towerId, {
                 id: towerId,
                 group: towerGroup,
@@ -834,8 +844,63 @@ export class Arena {
         }
     }
 
+    /** Spawn a visible crack/chip mark on an obstacle surface at the crash point. */
+    spawnCrackMark(point, normal) {
+        if (!this._crackDecals) this._crackDecals = [];
+        if (!this._crackGeo) {
+            this._crackGeo = new THREE.RingGeometry(0.35, 1.35, 7);
+            const canvas = document.createElement('canvas');
+            canvas.width = canvas.height = 128;
+            const ctx = canvas.getContext('2d');
+            ctx.strokeStyle = 'rgba(18, 12, 22, 0.92)';
+            ctx.lineWidth = 4;
+            for (let i = 0; i < 6; i++) {
+                const a = (i / 6) * Math.PI * 2 + Math.random() * 0.4;
+                ctx.beginPath();
+                ctx.moveTo(64, 64);
+                ctx.lineTo(64 + Math.cos(a) * 28, 64 + Math.sin(a) * 28);
+                ctx.lineTo(64 + Math.cos(a + 0.25) * 56, 64 + Math.sin(a + 0.25) * 56);
+                ctx.stroke();
+            }
+            this._crackTex = new THREE.CanvasTexture(canvas);
+        }
+        const mat = new THREE.MeshBasicMaterial({
+            map: this._crackTex,
+            color: 0xffaa66,
+            transparent: true,
+            opacity: 0.95,
+            depthWrite: false,
+            side: THREE.DoubleSide
+        });
+        const mesh = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 3.2), mat);
+        mesh.position.copy(point).addScaledVector(normal, 0.22);
+        mesh.lookAt(point.clone().add(normal));
+        mesh.rotation.z = Math.random() * Math.PI * 2;
+        this.scene.add(mesh);
+        this._crackDecals.push({ mesh, life: 10.0, maxLife: 10.0 });
+        if (this._crackDecals.length > 24) {
+            const old = this._crackDecals.shift();
+            this.scene.remove(old.mesh);
+            old.mesh.material.dispose();
+        }
+    }
+
     update(dt, camera = null) {
         this.time += dt;
+
+        if (this._crackDecals) {
+            for (let i = this._crackDecals.length - 1; i >= 0; i--) {
+                const c = this._crackDecals[i];
+                c.life -= dt;
+                if (c.life <= 0) {
+                    this.scene.remove(c.mesh);
+                    c.mesh.material.dispose();
+                    this._crackDecals.splice(i, 1);
+                } else {
+                    c.mesh.material.opacity = Math.min(0.95, (c.life / 2.0));
+                }
+            }
+        }
 
         if (this.cloudSeaMat && this.world === 'festive') {
             this.cloudSeaMat.uniforms.uTime.value = this.time;
@@ -903,39 +968,177 @@ export class Arena {
         }
     }
 
-    checkCollision(droneMesh) {
-        const p = droneMesh.position;
-        const pad = 2.4;
+    /**
+     * Swept collision resolution with outward surface normal push-out,
+     * normal velocity removal, tangential sliding, and crisp bounce!
+     * Prevents sticking to towers/pillars/islands AND stops boost tunneling.
+     */
+    resolveSweptCollision(prevPos, currPos, velocity, radius = 2.4, restitution = 0.28) {
+        const delta = currPos.clone().sub(prevPos);
+        const dist = delta.length();
+        const steps = Math.max(1, Math.min(6, Math.ceil(dist / 1.2)));
+        const testPos = new THREE.Vector3();
 
-        // Eroded mountain & river valley terrain collision (matches visual heightfield in Dark world!)
-        if (this.world === 'dark' && this.terrainHeightLookup) {
-            const groundY = sampleErodedTerrainHeight(this.terrainHeightLookup, p.x, p.z);
-            if (p.y - 1.8 < groundY) return true;
+        let bestHit = null;
+        for (let s = 1; s <= steps; s++) {
+            const t = s / steps;
+            testPos.lerpVectors(prevPos, currPos, t);
+            const hit = this._findDeepestContact(testPos, radius);
+            if (hit) {
+                bestHit = hit;
+                currPos.copy(testPos);
+                break;
+            }
+        }
+        if (!bestHit) return null;
+
+        // Run up to 2 push-out passes so corner wedges resolve cleanly
+        let finalNormal = bestHit.normal.clone();
+        let maxImpactSpeed = 0;
+        let hitRef = bestHit;
+
+        for (let iter = 0; iter < 2; iter++) {
+            const h = iter === 0 ? bestHit : this._findDeepestContact(currPos, radius);
+            if (!h) break;
+            hitRef = h;
+            finalNormal.copy(h.normal);
+
+            // Push craft completely outside the surface along the outward normal
+            currPos.addScaledVector(h.normal, h.penetration + 0.18);
+
+            // Split velocity into normal (into surface) & tangent (sideways slide!)
+            const vDotN = velocity.dot(h.normal);
+            if (vDotN < 0) {
+                const impactSpd = -vDotN;
+                if (impactSpd > maxImpactSpeed) maxImpactSpeed = impactSpd;
+
+                // Remove inward normal velocity, add small bounce, keep 92% of sideways slide!
+                const vnVec = h.normal.clone().multiplyScalar(vDotN);
+                velocity.sub(vnVec);             // pure tangential slide
+                velocity.multiplyScalar(0.92);   // tiny friction
+                velocity.addScaledVector(h.normal, impactSpd * restitution);
+            }
         }
 
-        const droneBox = new THREE.Box3(
-            new THREE.Vector3(p.x - pad, p.y - 1.6, p.z - pad),
-            new THREE.Vector3(p.x + pad, p.y + 1.8, p.z + pad)
-        );
+        const impactSpeed = Math.max(maxImpactSpeed, velocity.length() * 0.25);
+        return {
+            hit: true,
+            point: hitRef.point,
+            normal: finalNormal,
+            impactSpeed,
+            obstacle: hitRef.obstacle || null,
+            structId: hitRef.obstacle?.structId || null,
+            type: hitRef.type || 'obstacle'
+        };
+    }
+
+    _findDeepestContact(p, radius = 2.4) {
+        let best = null;
+        const consider = (penetration, normal, point, obstacle, type) => {
+            if (penetration <= 0) return;
+            if (!best || penetration > best.penetration) {
+                best = { penetration, normal, point, obstacle, type };
+            }
+        };
+
+        // 1. Eroded mountains & river valleys (Dark world) with true finite-difference normal
+        if (this.world === 'dark' && this.terrainHeightLookup) {
+            const hC = sampleErodedTerrainHeight(this.terrainHeightLookup, p.x, p.z);
+            const pen = (hC + radius * 0.72) - p.y;
+            if (pen > 0) {
+                const eps = 2.5;
+                const hx = sampleErodedTerrainHeight(this.terrainHeightLookup, p.x + eps, p.z)
+                         - sampleErodedTerrainHeight(this.terrainHeightLookup, p.x - eps, p.z);
+                const hz = sampleErodedTerrainHeight(this.terrainHeightLookup, p.x, p.z + eps)
+                         - sampleErodedTerrainHeight(this.terrainHeightLookup, p.x, p.z - eps);
+                const normal = new THREE.Vector3(-hx, eps * 2, -hz).normalize();
+                consider(pen, normal, new THREE.Vector3(p.x, hC, p.z), null, 'terrain');
+            }
+        }
+
+        // 2. Islands, Pagoda Towers, Outer Bamboo Spires & Bridges
         for (const obs of this.obstacles) {
             if (obs.structId) {
                 const d = this.destructibles.get(obs.structId);
                 if (d && !d.alive) continue;
             }
+
             if (obs.type === 'island' && obs.rockDepth) {
-                // Accurate tapered island underside collision matching the sculpted cliffs/cones
                 const dy = obs.y - p.y;
-                if (dy >= -1.8 && dy <= obs.rockDepth) {
+                if (dy >= -1.8 - radius && dy <= obs.rockDepth + radius * 0.4) {
+                    const dx = p.x - obs.x;
+                    const dz = p.z - obs.z;
+                    const distXZ = Math.hypot(dx, dz);
                     const t = Math.max(0, Math.min(1, dy / obs.rockDepth));
-                    const localR = obs.r * (1.0 - t * 0.86) + pad * 0.85;
-                    const distXZ = Math.hypot(p.x - obs.x, p.z - obs.z);
-                    if (distXZ < localR) return true;
+                    const localR = obs.r * (1.0 - t * 0.86);
+
+                    if (dy < 1.2 && distXZ < obs.r + radius * 0.6) {
+                        // Top deck collision (push straight up!)
+                        const penTop = (obs.y + 1.5 + radius * 0.7) - p.y;
+                        if (penTop > 0) {
+                            consider(penTop, new THREE.Vector3(0, 1, 0), new THREE.Vector3(p.x, obs.y + 1.5, p.z), obs, 'island');
+                        }
+                    } else if (distXZ < localR + radius) {
+                        const penSide = (localR + radius) - distXZ;
+                        const nx = distXZ > 0.001 ? dx / distXZ : 1;
+                        const nz = distXZ > 0.001 ? dz / distXZ : 0;
+                        // Slightly downward-angled cliff normal so craft slides away cleanly
+                        const n = new THREE.Vector3(nx, -0.32, nz).normalize();
+                        consider(penSide, n, new THREE.Vector3(obs.x + nx * localR, p.y, obs.z + nz * localR), obs, 'island');
+                    }
                 }
                 continue;
             }
-            if (droneBox.intersectsBox(obs.box)) return true;
+
+            if (obs.type === 'tower' && obs.height) {
+                const baseY = obs.y ?? obs.box.min.y;
+                const topY = baseY + obs.height;
+                if (p.y + radius > baseY && p.y - radius < topY) {
+                    const hFrac = Math.max(0, Math.min(1, (p.y - baseY) / obs.height));
+                    const taperedR = obs.r * (1.0 - hFrac * 0.34);
+                    const dx = p.x - obs.x;
+                    const dz = p.z - obs.z;
+                    const distXZ = Math.hypot(dx, dz);
+                    if (distXZ < taperedR + radius) {
+                        const pen = (taperedR + radius) - distXZ;
+                        const nx = distXZ > 0.001 ? dx / distXZ : 1;
+                        const nz = distXZ > 0.001 ? dz / distXZ : 0;
+                        consider(pen, new THREE.Vector3(nx, 0, nz), new THREE.Vector3(obs.x + nx * taperedR, p.y, obs.z + nz * taperedR), obs, 'tower');
+                    }
+                }
+                continue;
+            }
+
+            // Default: exact AABB closest-point push-out normal
+            const box = obs.box;
+            const cx = Math.max(box.min.x, Math.min(p.x, box.max.x));
+            const cy = Math.max(box.min.y, Math.min(p.y, box.max.y));
+            const cz = Math.max(box.min.z, Math.min(p.z, box.max.z));
+            const dx = p.x - cx;
+            const dy = p.y - cy;
+            const dz = p.z - cz;
+            const dSq = dx * dx + dy * dy + dz * dz;
+            if (dSq < radius * radius) {
+                const d = Math.sqrt(dSq);
+                let n;
+                if (d > 0.001) {
+                    n = new THREE.Vector3(dx / d, dy / d, dz / d);
+                } else {
+                    // Inside box center fallback: pick shallowest face normal
+                    const toMinX = Math.abs(p.x - box.min.x);
+                    const toMaxX = Math.abs(box.max.x - p.x);
+                    const toMinZ = Math.abs(p.z - box.min.z);
+                    const toMaxZ = Math.abs(box.max.z - p.z);
+                    const m = Math.min(toMinX, toMaxX, toMinZ, toMaxZ);
+                    if (m === toMinX) n = new THREE.Vector3(-1, 0, 0);
+                    else if (m === toMaxX) n = new THREE.Vector3(1, 0, 0);
+                    else if (m === toMinZ) n = new THREE.Vector3(0, 0, -1);
+                    else n = new THREE.Vector3(0, 0, 1);
+                }
+                consider(radius - d, n, new THREE.Vector3(cx, cy, cz), obs, obs.type || 'pillar');
+            }
         }
-        return false;
+        return best;
     }
 
     checkWindTunnel(position) {

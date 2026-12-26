@@ -3,6 +3,8 @@ import { input } from './Input.js';
 import { getSkinConfig } from './skins.js';
 import { getPBRTextures } from './Textures.js';
 import { createRoyalBat } from './RoyalBat.js';
+import { createFighterJet } from './FighterJet.js';
+import { createCombatDrone } from './CombatDrone.js';
 
 export function createDroneMesh(skin = 'drone') {
     const pbr = getPBRTextures();
@@ -14,6 +16,8 @@ export function createDroneMesh(skin = 'drone') {
     const wings = [];
     const thrusters = [];
     let batController = null;
+    let jetController = null;
+    let droneController = null;
 
     if (skin === 'bamboo') {
         const bambooMat = new THREE.MeshStandardMaterial({
@@ -115,88 +119,10 @@ export function createDroneMesh(skin = 'drone') {
         thrusters.push(thr);
 
     } else if (skin === 'jet') {
-        const panelMat = new THREE.MeshStandardMaterial({
-            map: pbr.metal.map,
-            normalMap: pbr.metal.normalMap,
-            roughnessMap: pbr.metal.roughnessMap,
-            color: 0x70809c,
-            metalness: 0.78,
-            roughness: 0.3
-        });
-        const accentMat = new THREE.MeshStandardMaterial({ color: 0xffb347, metalness: 0.55, roughness: 0.32 });
-        const glassMat = new THREE.MeshStandardMaterial({
-            color: 0x22d3ee,
-            emissive: 0x0ea5e9,
-            emissiveIntensity: 0.55,
-            roughness: 0.08,
-            metalness: 0.9,
-            transparent: true,
-            opacity: 0.86
-        });
-        const neonMat = new THREE.MeshBasicMaterial({ color: 0xff6622 });
-
-        const fuselage = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.65, 5.2), panelMat);
-        fuselage.castShadow = true;
-        visualGroup.add(fuselage);
-
-        // Side air intakes + forward canards for aggressive supersonic silhouette
-        [-0.82, 0.82].forEach(x => {
-            const intake = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.42, 2.1), panelMat);
-            intake.position.set(x, -0.05, -0.4);
-            const canard = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.09, 0.75), accentMat);
-            canard.position.set(x * 1.45, 0.02, -1.9);
-            canard.rotation.y = x > 0 ? -0.35 : 0.35;
-            const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.38, 0.55, 10).rotateX(Math.PI / 2),
-                new THREE.MeshStandardMaterial({ color: 0x262c38, metalness: 0.92, roughness: 0.25 }));
-            nozzle.position.set(x * 0.44, 0, 2.65);
-            visualGroup.add(intake, canard, nozzle);
-        });
-
-        // Glass cockpit canopy
-        const canopy = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.5, 1.9), glassMat);
-        canopy.position.set(0, 0.44, -0.85);
-        visualGroup.add(canopy);
-
-        const nose = new THREE.Mesh(new THREE.ConeGeometry(0.7, 1.9, 6).rotateX(-Math.PI / 2), accentMat);
-        nose.position.z = -3.45;
-        visualGroup.add(nose);
-
-        const wing = new THREE.Mesh(new THREE.BoxGeometry(6.3, 0.18, 2.6), panelMat);
-        wing.position.z = 0.55;
-        wing.castShadow = true;
-        visualGroup.add(wing);
-
-        [-3.15, 3.15].forEach(x => {
-            const strip = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.22, 2.4), neonMat);
-            strip.position.set(x, 0.06, 0.55);
-            visualGroup.add(strip);
-        });
-
-        const tailGeo = new THREE.BoxGeometry(0.2, 1.45, 1.3);
-        const tail1 = new THREE.Mesh(tailGeo, accentMat);
-        tail1.position.set(0.56, 0.74, 2.0);
-        tail1.rotation.z = -0.28;
-        const tail2 = new THREE.Mesh(tailGeo, accentMat);
-        tail2.position.set(-0.56, 0.74, 2.0);
-        tail2.rotation.z = 0.28;
-        visualGroup.add(tail1, tail2);
-
-        const rotorGeo = new THREE.CylinderGeometry(0.76, 0.76, 0.06, 14);
-        [[1.9, 0.2, 0.2], [-1.9, 0.2, 0.2]].forEach(pos => {
-            const rotor = new THREE.Mesh(rotorGeo, new THREE.MeshBasicMaterial({ color: 0xffaa33, transparent: true, opacity: 0.48 }));
-            rotor.position.set(pos[0], pos[1], pos[2]);
-            visualGroup.add(rotor);
-            rotors.push(rotor);
-        });
-
-        // Twin afterburner cones
-        [-0.36, 0.36].forEach(x => {
-            const thr = new THREE.Mesh(new THREE.ConeGeometry(0.35, 2.3, 8).rotateX(Math.PI / 2),
-                new THREE.MeshBasicMaterial({ color: 0xff6622, transparent: true, opacity: 0.92 }));
-            thr.position.set(x, 0, 3.5);
-            visualGroup.add(thr);
-            thrusters.push(thr);
-        });
+        const gfxQ = localStorage.getItem('bambocrash_graphics') || 'high';
+        const jet = createFighterJet(gfxQ);
+        visualGroup.add(jet.group);
+        jetController = jet.jetController;
 
         // Supersonic vapor cone (Prandtl-Glauert condensation cloud) around fuselage
         const vaporGeo = new THREE.ConeGeometry(3.4, 5.2, 24, 4, true).rotateX(Math.PI / 2);
@@ -245,70 +171,18 @@ export function createDroneMesh(skin = 'drone') {
         visualGroup.userData.vaporCone = vaporCone;
 
     } else {
-        // Drone: Carbon fibre body, spinning blurred rotors, glowing LEDs
-        const carbonMat = new THREE.MeshStandardMaterial({
-            map: pbr.carbon.map,
-            normalMap: pbr.carbon.normalMap,
-            roughnessMap: pbr.carbon.roughnessMap,
-            color: 0x5c6680,
-            metalness: 0.65,
-            roughness: 0.38
-        });
-        const ledCyan = new THREE.MeshBasicMaterial({ color: 0x00f2fe });
-        const ledRed = new THREE.MeshBasicMaterial({ color: 0xff3366 });
+        // Realistic Combat Drone (loads public/models/drone.glb or renders sculpted carbon-fibre PBR model)
+        const gfxQ = localStorage.getItem('bambocrash_graphics') || 'high';
+        const d = createCombatDrone(gfxQ);
+        visualGroup.add(d.group);
+        d.rotors.forEach(r => rotors.push(r));
+        droneController = d.droneController;
 
-        const body = new THREE.Mesh(new THREE.BoxGeometry(2.05, 0.6, 2.25), carbonMat);
-        body.castShadow = true;
-        visualGroup.add(body);
-
-        const core = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.68, 2.48), ledRed);
-        visualGroup.add(core);
-
-        const canopy = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.26, 0.8), ledCyan);
-        canopy.position.set(0, 0.38, -0.58);
-        visualGroup.add(canopy);
-
-        const armGeo = new THREE.BoxGeometry(3.35, 0.2, 0.26);
-        const arm1 = new THREE.Mesh(armGeo, carbonMat);
-        arm1.rotation.y = Math.PI / 4;
-        const arm2 = new THREE.Mesh(armGeo, carbonMat);
-        arm2.rotation.y = -Math.PI / 4;
-        visualGroup.add(arm1, arm2);
-
-        const rotorGeo = new THREE.CylinderGeometry(0.92, 0.92, 0.04, 16);
-        const bladeGeo = new THREE.BoxGeometry(1.75, 0.05, 0.14);
-        const discMat = new THREE.MeshBasicMaterial({ color: 0x00f2fe, transparent: true, opacity: 0.24 });
-        const bladeMat = new THREE.MeshBasicMaterial({ color: 0xd9f9ff, transparent: true, opacity: 0.78 });
-
-        const shroudGeo = new THREE.TorusGeometry(0.96, 0.075, 6, 18).rotateX(Math.PI / 2);
-        const shroudMat = new THREE.MeshStandardMaterial({ color: 0x3b455e, metalness: 0.8, roughness: 0.3 });
-        [[1.25, 0.3, 1.25], [-1.25, 0.3, 1.25], [1.25, 0.3, -1.25], [-1.25, 0.3, -1.25]].forEach(pos => {
-            const rGroup = new THREE.Group();
-            rGroup.position.set(pos[0], pos[1], pos[2]);
-            rGroup.add(new THREE.Mesh(rotorGeo, discMat));
-            rGroup.add(new THREE.Mesh(bladeGeo, bladeMat));
-            rGroup.add(new THREE.Mesh(shroudGeo, shroudMat));
-            visualGroup.add(rGroup);
-            rotors.push(rGroup);
-        });
-
-        // Forward gimbal camera pod & twin rear stabilizer fins
-        const camPod = new THREE.Mesh(new THREE.SphereGeometry(0.28, 10, 8), shroudMat);
-        camPod.position.set(0, -0.2, -1.18);
-        const camLens = new THREE.Mesh(new THREE.CircleGeometry(0.14, 10), ledCyan);
-        camLens.position.set(0, -0.2, -1.45);
-        camLens.rotation.y = Math.PI;
-        visualGroup.add(camPod, camLens);
-        [-0.78, 0.78].forEach(x => {
-            const fin = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.55, 0.9), carbonMat);
-            fin.position.set(x, 0.42, 0.85);
-            fin.rotation.z = x > 0 ? -0.25 : 0.25;
-            visualGroup.add(fin);
-        });
-
-        const thr = new THREE.Mesh(new THREE.ConeGeometry(0.32, 1.45, 6).rotateX(Math.PI / 2),
-            new THREE.MeshBasicMaterial({ color: 0x00f2fe, transparent: true, opacity: 0.88 }));
-        thr.position.set(0, 0, 1.9);
+        const thr = new THREE.Mesh(
+            new THREE.ConeGeometry(0.24, 1.25, 6).rotateX(Math.PI / 2),
+            new THREE.MeshBasicMaterial({ color: 0x00f2fe, transparent: true, opacity: 0.52, blending: THREE.AdditiveBlending, depthWrite: false })
+        );
+        thr.position.set(0, 0.02, 1.95);
         visualGroup.add(thr);
         thrusters.push(thr);
     }
@@ -322,7 +196,7 @@ export function createDroneMesh(skin = 'drone') {
     mesh.add(shieldRing);
 
     mesh.scale.set(1.4, 1.4, 1.4);
-    return { mesh, visualGroup, rotors, wings, thrusters, shieldRing, batController };
+    return { mesh, visualGroup, rotors, wings, thrusters, shieldRing, batController, jetController, droneController };
 }
 
 export class Drone {
@@ -339,6 +213,8 @@ export class Drone {
         this.thrusters = graphics.thrusters;
         this.shieldRing = graphics.shieldRing;
         this.batController = graphics.batController || null;
+        this.jetController = graphics.jetController || null;
+        this.droneController = graphics.droneController || null;
 
         this.scene.add(this.mesh);
 
@@ -364,6 +240,9 @@ export class Drone {
         this.stunTime = 0;
         this.damageAnimTime = 0;
         this.crashingTime = 0;
+        this.crashControlTime = 0; // Medium hit: 0.5s reduced control
+        this.crashSpinTime = 0;    // Hard hit: spin out & auto-stabilize within 1.5s
+        this.crashSpinVel = 0;
 
         this.currentThrustInput = 0;
         this.lastHit = 0;
@@ -387,8 +266,8 @@ export class Drone {
         // Dual wingtip ribbon contrails
         this.contrailSegments = 22;
         this.contrails = [];
-        const wingX = skin === 'jet' ? 3.15 : skin === 'bat' ? 3.7 : skin === 'bamboo' ? 2.4 : 1.75;
-        const wingZ = skin === 'jet' ? 1.45 : skin === 'bat' ? 0.25 : 1.1;
+        const wingX = skin === 'jet' ? 3.45 : skin === 'bat' ? 3.7 : skin === 'bamboo' ? 2.4 : 1.75;
+        const wingZ = skin === 'jet' ? 1.85 : skin === 'bat' ? 0.25 : 1.1;
         this._buildWingtipContrail(new THREE.Vector3(-wingX, 0.05, wingZ));
         this._buildWingtipContrail(new THREE.Vector3(wingX, 0.05, wingZ));
     }
@@ -490,6 +369,21 @@ export class Drone {
         this.damageAnimTime = 0.28;
     }
 
+    /** Trigger scaled crash response (identical for all 4 skins!) */
+    triggerCrashFeedback(tier = 'light') {
+        if (tier === 'hard') {
+            this.damageAnimTime = Math.max(this.damageAnimTime, 0.55);
+            this.crashControlTime = Math.max(this.crashControlTime, 0.85);
+            this.crashSpinTime = 1.35; // Auto-stabilizes cleanly within 1.5s
+            this.crashSpinVel = (Math.random() < 0.5 ? 1 : -1) * 11.5;
+        } else if (tier === 'medium') {
+            this.damageAnimTime = Math.max(this.damageAnimTime, 0.36);
+            this.crashControlTime = Math.max(this.crashControlTime, 0.5); // 0.5s reduced control
+        } else {
+            this.damageAnimTime = Math.max(this.damageAnimTime, 0.14);
+        }
+    }
+
     setStealth(active) {
         this.visualGroup.traverse(obj => {
             if (obj.isMesh && obj.material) {
@@ -537,6 +431,12 @@ export class Drone {
         if (this.windBoostTime > 0) this.windBoostTime = Math.max(0, this.windBoostTime - dt);
         if (this.stunTime > 0) this.stunTime = Math.max(0, this.stunTime - dt);
         if (this.damageAnimTime > 0) this.damageAnimTime = Math.max(0, this.damageAnimTime - dt);
+        if (this.crashControlTime > 0) this.crashControlTime = Math.max(0, this.crashControlTime - dt);
+        if (this.crashSpinTime > 0) {
+            this.crashSpinTime = Math.max(0, this.crashSpinTime - dt);
+            // Smoothly damp spin-out back to zero within 1.5s!
+            this.rollAngle += this.crashSpinVel * (this.crashSpinTime / 1.35) * dt;
+        }
 
         if (this.shieldTime > 0) {
             this.shieldTime = Math.max(0, this.shieldTime - dt);
@@ -584,10 +484,12 @@ export class Drone {
         if (this.speedBuffTime > 0) effectiveSpeed *= 1.38;
         if (this.windBoostTime > 0) effectiveSpeed = Math.max(effectiveSpeed, this.boostSpeed * 1.15);
         if (this.stunTime > 0) effectiveSpeed *= 0.45;
+        if (this.crashControlTime > 0) effectiveSpeed *= 0.55; // Medium/hard crash reduced control
         this.speed = effectiveSpeed;
 
         const sens = input.settings?.sensitivity || 1.0;
-        let dYaw = turn * this.turnSpeed * (this.stunTime > 0 ? 0.5 : 1) * dt;
+        const turnMul = (this.stunTime > 0 ? 0.5 : 1) * (this.crashControlTime > 0 ? 0.55 : 1);
+        let dYaw = turn * this.turnSpeed * turnMul * dt;
         if (input.mouseDelta.x !== 0) {
             dYaw += input.mouseDelta.x * 0.0024 * sens;
             input.mouseDelta.x = 0;
@@ -645,6 +547,23 @@ export class Drone {
 
         // Wingtip ribbon contrails
         this._updateContrails(dt, speedMag);
+
+        // Realistic Fighter Jet animated control surfaces, layered afterburners & missile bays
+        if (this.jetController) {
+            this.jetController.update(dt, {
+                isBoosting: this.isBoosting,
+                turn,
+                pitch: lift + thrust * 0.25,
+                specialCooldown: this.specialCooldown
+            });
+        }
+        if (this.droneController) {
+            this.droneController.update(dt, {
+                turn,
+                pitch: lift + thrust * 0.25,
+                specialCooldown: this.specialCooldown
+            });
+        }
 
         const thrScale = 0.65 + (speedMag / this.boostSpeed) * 1.15 + (this.isBoosting ? 0.55 : 0);
         this.thrusters.forEach(t => {

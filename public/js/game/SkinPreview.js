@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { createDroneMesh } from './Drone.js';
 
 export class SkinPreview {
@@ -15,6 +16,13 @@ export class SkinPreview {
         this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
         this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
         this.renderer.toneMappingExposure = 1.3;
+
+        // Environment map so metallic Fighter Jet & glass cockpit show real reflections in menu preview!
+        try {
+            const pmrem = new THREE.PMREMGenerator(this.renderer);
+            this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+            pmrem.dispose();
+        } catch (_) {}
 
         const hemi = new THREE.HemisphereLight(0xffcf99, 0x2f3b6e, 1.4);
         this.scene.add(hemi);
@@ -63,6 +71,12 @@ export class SkinPreview {
         }
         if (this.current.batController) {
             this.current.batController.update(dt, { isBoosting: false, isGliding: false, bankZ: 0, hitAmount: 0 });
+        }
+        if (this.current.jetController) {
+            this.current.jetController.update(dt, { isBoosting: false, turn: Math.sin(t * 1.4) * 0.65, pitch: Math.cos(t * 1.1) * 0.35, specialCooldown: 0 });
+        }
+        if (this.current.droneController) {
+            this.current.droneController.update(dt, { turn: Math.sin(t * 1.2) * 0.5, pitch: Math.cos(t * 1.0) * 0.25, specialCooldown: 0 });
         }
         this.renderer.render(this.scene, this.camera);
     }
