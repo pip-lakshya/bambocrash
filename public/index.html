@@ -178,6 +178,13 @@
                 <input id="setting-invert-y" type="checkbox">
             </div>
             <div class="setting-row setting-toggle">
+                <label for="setting-world">World</label>
+                <select id="setting-world">
+                    <option value="festive">The Festive Village</option>
+                    <option value="dark">The World of Dark</option>
+                </select>
+            </div>
+            <div class="setting-row setting-toggle">
                 <label for="setting-graphics">Graphics</label>
                 <select id="setting-graphics">
                     <option value="low">Low</option>
@@ -205,6 +212,23 @@
 
                 <div class="menu-inputs">
                     <input type="text" id="username-input" placeholder="ENTER CALLSIGN" maxlength="12" autocomplete="off">
+                </div>
+
+                <div class="world-selector" role="group" aria-label="Select World">
+                    <button id="btn-world-festive" class="world-btn" data-world="festive" type="button">
+                        <span class="world-icon">🏮</span>
+                        <span class="world-text">
+                            <span class="world-name">THE FESTIVE VILLAGE</span>
+                            <span class="world-sub">Bright Golden Skies</span>
+                        </span>
+                    </button>
+                    <button id="btn-world-dark" class="world-btn active" data-world="dark" type="button">
+                        <span class="world-icon">🌑</span>
+                        <span class="world-text">
+                            <span class="world-name">THE WORLD OF DARK</span>
+                            <span class="world-sub">Eroded Peaks &bull; God Rays</span>
+                        </span>
+                    </button>
                 </div>
 
                 <div class="room-actions">

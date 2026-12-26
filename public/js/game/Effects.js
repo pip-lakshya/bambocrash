@@ -1,9 +1,12 @@
 import * as THREE from 'three';
+import { GPUParticleSystem } from './GPUParticles.js';
 
 export class EffectsSystem {
     constructor(scene) {
         this.scene = scene;
         this.quality = 'high';
+        this.gpuParticles = new GPUParticleSystem(scene, 1600);
+        this.onExplosion = null; // Callback for screen-space shockwave distortion
 
         // Object pools (reused meshes -> zero GC stutter!)
         this.poolSize = 220;
@@ -92,6 +95,7 @@ export class EffectsSystem {
 
     setQuality(quality) {
         this.quality = quality;
+        if (this.gpuParticles) this.gpuParticles.setQuality(quality);
     }
 
     resizeSpeedCanvas() {
@@ -157,25 +161,16 @@ export class EffectsSystem {
     }
 
     spawnHitSparks(position, color = 0xffcc44, count = 10) {
-        const n = this.quality === 'low' ? Math.ceil(count * 0.5) : count;
-        for (let i = 0; i < n; i++) {
-            const dir = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize();
-            this._spawnPooled(position, {
-                color: i % 3 === 0 ? 0xffffff : color,
-                scale: 0.7 + Math.random() * 0.5,
-                additive: true,
-                velocity: dir.multiplyScalar(14 + Math.random() * 24),
-                life: 0.28 + Math.random() * 0.22,
-                shrink: 0.9,
-                gravity: -20
-            });
+        if (this.gpuParticles) {
+            this.gpuParticles.burstSparks(position, color, this.quality === 'low' ? Math.ceil(count * 0.6) : count);
         }
         this.spawnFlash(position, color, 22, 0.1);
     }
 
-    /** Layered explosion: flash + fireball + smoke + sparks + shockwave ring */
+    /** Layered explosion: flash + fireball + GPU fire/smoke/sparks/debris + shockwave */
     spawnExplosion(position, color = 0xff7722, count = 26) {
-        const mul = this.quality === 'low' ? 0.5 : this.quality === 'medium' ? 0.75 : 1.0;
+        // Trigger screen-space shockwave distortion ripple
+        if (this.onExplosion) this.onExplosion(position, 1.0);
 
         // 1. Flash light
         this.spawnFlash(position, 0xffeeaa, 60, 0.26);
@@ -198,25 +193,10 @@ export class EffectsSystem {
         this.spawnRing(position, color, 1.5, 22, 0.48);
         this.spawnRing(position, 0xffffff, 0.8, 14, 0.3);
 
-        // 4. Sparks & debris
-        const sparkN = Math.ceil(count * mul);
-        for (let i = 0; i < sparkN; i++) {
-            const dir = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.3, Math.random() - 0.5).normalize();
-            const isDebris = i % 4 === 0;
-            this._spawnPooled(position, {
-                color: isDebris ? 0x5c4033 : i % 2 === 0 ? 0xffcc44 : color,
-                scale: isDebris ? 1.2 + Math.random() * 0.9 : 0.75 + Math.random() * 0.6,
-                additive: !isDebris,
-                velocity: dir.multiplyScalar(14 + Math.random() * 38),
-                life: (isDebris ? 0.85 : 0.48) + Math.random() * 0.35,
-                shrink: isDebris ? 0.96 : 0.92,
-                gravity: isDebris ? -32 : -14,
-                spin: isDebris ? 9 : 0
-            });
+        // 4. GPU-driven fire, smoke, sparks & debris burst (single draw call!)
+        if (this.gpuParticles) {
+            this.gpuParticles.burstExplosion(position, color, count >= 24 ? 1.15 : 0.85);
         }
-
-        // 5. Rising smoke puffs
-        this.spawnSmoke(position, Math.ceil(8 * mul), 2.2);
     }
 
     spawnBreakDebris(position, color = 0x55cc66, count = 16) {
@@ -344,6 +324,7 @@ export class EffectsSystem {
             f.light.intensity = 5 * (f.life / f.maxLife);
         }
 
+        if (this.gpuParticles) this.gpuParticles.update(dt);
         this.updateSpeedLines(dt, speedLineIntensity, tintColor);
     }
 

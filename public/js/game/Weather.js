@@ -11,6 +11,7 @@ export class WeatherSystem {
         this.lightningTimer = 4;
         this.lightningFlash = 0;
         this.quality = 'high';
+        this.world = 'dark';
 
         // Pooled rain streak particle system
         this.rainCount = 650;
@@ -48,22 +49,28 @@ export class WeatherSystem {
         }
     }
 
+    setWorld(world = 'dark') {
+        this.world = world === 'festive' ? 'festive' : 'dark';
+        this.setWeather(this.mode, { x: this.wind.x, z: this.wind.z });
+    }
+
     setWeather(mode, wind = { x: 0, z: 0 }) {
         this.mode = mode || 'clear';
         this.wind.set(wind.x || 0, 0, wind.z || 0);
 
+        const isDark = this.world === 'dark';
         if (this.mode === 'clear') {
-            this.targetFogDensity = 0.0014;
-            this.targetFogColor.set(0x7c4b68);
+            this.targetFogDensity = isDark ? 0.0017 : 0.0014;
+            this.targetFogColor.set(isDark ? 0x2d0a12 : 0x7c4b68);
         } else if (this.mode === 'rain') {
-            this.targetFogDensity = 0.0025;
-            this.targetFogColor.set(0x464e6c);
+            this.targetFogDensity = isDark ? 0.0026 : 0.0020;
+            this.targetFogColor.set(isDark ? 0x240b14 : 0x5c5b82);
         } else if (this.mode === 'thunderstorm') {
             this.targetFogDensity = 0.0032;
-            this.targetFogColor.set(0x282d46);
+            this.targetFogColor.set(isDark ? 0x1a060d : 0x3b3d66);
         } else if (this.mode === 'fog') {
-            this.targetFogDensity = 0.0052;
-            this.targetFogColor.set(0x887b94);
+            this.targetFogDensity = isDark ? 0.0052 : 0.0030;
+            this.targetFogColor.set(isDark ? 0x421420 : 0x9b89aa);
         }
 
         const badge = document.getElementById('weather-badge');

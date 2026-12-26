@@ -1,5 +1,10 @@
 import * as THREE from 'three';
 import { getPBRTextures } from './Textures.js';
+import { buildErodedTerrainGeometry, buildErodedIslandBottomGeometry } from './HydraulicErosion.js';
+import { applyTriplanarMapping } from './TriplanarMaterial.js';
+import { createInteriorWindowMaterial } from './InteriorMapping.js';
+import { VolumetricClouds } from './VolumetricClouds.js';
+import { VoronoiFractureSystem } from './VoronoiFracture.js';
 
 function seededRandom(seed) {
     let s = seed % 2147483647;
@@ -19,13 +24,23 @@ export class Arena {
         this.windTunnels = [];
         this.waterfalls = [];
         this.clouds = [];
+        this.classicClouds = [];
+        this.islandRocks = [];
+        this.classicIslandRocks = [];
+        this.interiorMeshes = [];
+        this.interiorMats = [];
+        this.quality = 'high';
+        this.world = 'dark';
         this.time = 0;
 
         this.pbr = getPBRTextures();
         this.rand = seededRandom(42077);
+        this.sunDir = new THREE.Vector3(0.45, 0.24, -0.86).normalize();
+        this.voronoiFracture = new VoronoiFractureSystem(scene);
 
         this.generateSky();
         this.generateWaterSea();
+        this.generateErodedTerrain();
         this.generateCity();
         this.generateClouds();
     }
@@ -75,6 +90,7 @@ export class Arena {
                 }
             `
         });
+        this.skyMat = skyMat;
         this.scene.add(new THREE.Mesh(skyGeo, skyMat));
     }
 
@@ -98,7 +114,8 @@ export class Arena {
         this.waterMesh.receiveShadow = true;
         this.scene.add(this.waterMesh);
 
-        // Soft drifting cloud-carpet rings floating just above the sea
+        // Soft drifting cloud-carpet rings floating just above the sea (The Festive Village)
+        this.classicMistGroup = new THREE.Group();
         const mistMat = new THREE.MeshBasicMaterial({
             color: 0xffd7c2,
             transparent: true,
@@ -108,15 +125,145 @@ export class Arena {
             const disc = new THREE.Mesh(new THREE.RingGeometry(45 + i * 75, 95 + i * 75, 28), mistMat);
             disc.rotation.x = -Math.PI / 2;
             disc.position.y = -50 + i * 2;
-            this.scene.add(disc);
+            this.classicMistGroup.add(disc);
+        }
+        this.scene.add(this.classicMistGroup);
+    }
+
+    generateErodedTerrain() {
+        // Particle-based hydraulic erosion heightfield: river valleys, cliffs & surrounding mountains
+        const terrainGeo = buildErodedTerrainGeometry({
+            worldSize: 1180,
+            segments: 84,
+            waterY: -58,
+            droplets: 20000,
+            seed: 7731
+        });
+
+        this.terrainMatLow = new THREE.MeshLambertMaterial({
+            vertexColors: true,
+            flatShading: true
+        });
+        this.terrainMatMed = new THREE.MeshStandardMaterial({
+            vertexColors: true,
+            roughness: 0.9,
+            metalness: 0.04,
+            flatShading: false
+        });
+        this.terrainMatHigh = applyTriplanarMapping(new THREE.MeshStandardMaterial({
+            vertexColors: true,
+            map: this.pbr.stone.map,
+            normalMap: this.pbr.stone.normalMap,
+            normalScale: new THREE.Vector2(0.45, 0.45),
+            roughnessMap: this.pbr.stone.roughnessMap,
+            roughness: 0.88,
+            metalness: 0.06
+        }), { scale: 0.045, sharpness: 4.0 });
+
+        this.terrainMesh = new THREE.Mesh(terrainGeo, this.terrainMatHigh);
+        this.terrainMesh.receiveShadow = true;
+        this.scene.add(this.terrainMesh);
+
+        // Eroded island cliff materials for Low / Medium / High
+        this.islandRockMatLow = new THREE.MeshLambertMaterial({
+            vertexColors: true,
+            flatShading: true
+        });
+        this.islandRockMatHigh = applyTriplanarMapping(new THREE.MeshStandardMaterial({
+            vertexColors: true,
+            map: this.pbr.stone.map,
+            normalMap: this.pbr.stone.normalMap,
+            normalScale: new THREE.Vector2(0.6, 0.6),
+            roughnessMap: this.pbr.stone.roughnessMap,
+            roughness: 0.86,
+            metalness: 0.08
+        }), { scale: 0.08, sharpness: 4.0 });
+    }
+
+    setQuality(quality) {
+        this.quality = quality;
+        if (this.terrainMesh) {
+            if (quality === 'low') {
+                this.terrainMesh.material = this.terrainMatLow;
+                this.terrainMesh.receiveShadow = false;
+            } else if (quality === 'medium') {
+                this.terrainMesh.material = this.terrainMatMed;
+                this.terrainMesh.receiveShadow = false;
+            } else {
+                this.terrainMesh.material = this.terrainMatHigh;
+                this.terrainMesh.receiveShadow = true;
+            }
+        }
+        const rockMat = quality === 'low' ? this.islandRockMatLow : this.islandRockMatHigh;
+        for (const rock of this.islandRocks) {
+            rock.material = rockMat;
+            rock.receiveShadow = quality === 'high';
+        }
+        if (this.volumetricClouds) {
+            this.volumetricClouds.setQuality(quality);
+        }
+        if (this.voronoiFracture) {
+            this.voronoiFracture.setQuality(quality);
+        }
+    }
+
+    /** Switch between 'festive' (The Festive Village) and 'dark' (The World of Dark) instantaneously. */
+    setWorld(world = 'dark') {
+        this.world = world === 'festive' ? 'festive' : 'dark';
+        const isDark = this.world === 'dark';
+
+        if (this.terrainMesh) this.terrainMesh.visible = isDark;
+        if (this.classicMistGroup) this.classicMistGroup.visible = !isDark;
+        if (this.classicCloudGroup) this.classicCloudGroup.visible = !isDark;
+        if (this.volumetricClouds) {
+            this.volumetricClouds.clouds.forEach(c => {
+                c.group.visible = isDark && c.index < (this.quality === 'low' ? 10 : this.quality === 'medium' ? 18 : this.volumetricClouds.clouds.length);
+            });
+        }
+        for (const rock of this.islandRocks) rock.visible = isDark;
+        for (const crocks of this.classicIslandRocks) crocks.visible = !isDark;
+        for (const wm of this.interiorMeshes) wm.visible = isDark;
+
+        // Restore crisp bright classic bamboo/rock materials in The Festive Village
+        const targetBamboo = isDark ? this.bambooMat : this.classicBambooMat;
+        const targetRock = isDark ? this.rockMat : this.classicRockMat;
+        if (this.bambooMeshes && targetBamboo) {
+            for (const bm of this.bambooMeshes) bm.material = targetBamboo;
+        }
+        if (this.rockMeshes && targetRock) {
+            for (const rm of this.rockMeshes) rm.material = targetRock;
+        }
+        if (this.classicIslandRocks && targetRock) {
+            for (const cr of this.classicIslandRocks) cr.material = targetRock;
+        }
+
+        if (this.skyMat) {
+            if (isDark) {
+                // Dark-reddish crimson blood-sky for The World of Dark
+                this.skyMat.uniforms.topColor.value.setHex(0x0b030c);
+                this.skyMat.uniforms.midColor.value.setHex(0x470d19);
+                this.skyMat.uniforms.horizonColor.value.setHex(0xd42d22);
+                this.skyMat.uniforms.lowColor.value.setHex(0x16040a);
+            } else {
+                // Exact cheerful classic golden-hour sky for The Festive Village
+                this.skyMat.uniforms.topColor.value.setHex(0x232056);
+                this.skyMat.uniforms.midColor.value.setHex(0x7c4678);
+                this.skyMat.uniforms.horizonColor.value.setHex(0xffaa66);
+                this.skyMat.uniforms.lowColor.value.setHex(0x3b2c5c);
+            }
+        }
+        // Tint volumetric cloud shader warmly crimson in The World of Dark
+        if (this.volumetricClouds?.cloudMat) {
+            this.volumetricClouds.cloudMat.uniforms.uBaseColor.value.setHex(isDark ? 0x3b141c : 0x6e5c82);
+            this.volumetricClouds.cloudMat.uniforms.uLitColor.value.setHex(isDark ? 0xff5a36 : 0xffd2a6);
         }
     }
 
     generateCity() {
         const rand = this.rand;
 
-        // Grainy PBR materials (bright enough to never look pure black!)
-        this.rockMat = new THREE.MeshStandardMaterial({
+        // Classic bright materials (The Festive Village — crisp sunlit green bamboo & stone!)
+        this.classicRockMat = new THREE.MeshStandardMaterial({
             map: this.pbr.stone.map,
             normalMap: this.pbr.stone.normalMap,
             roughnessMap: this.pbr.stone.roughnessMap,
@@ -124,14 +271,7 @@ export class Arena {
             roughness: 0.88,
             metalness: 0.08
         });
-        this.grassMat = new THREE.MeshStandardMaterial({
-            map: this.pbr.stone.map,
-            roughnessMap: this.pbr.stone.roughnessMap,
-            color: 0x3b8a78,
-            roughness: 0.72,
-            metalness: 0.05
-        });
-        this.bambooMat = new THREE.MeshStandardMaterial({
+        this.classicBambooMat = new THREE.MeshStandardMaterial({
             map: this.pbr.bamboo.map,
             normalMap: this.pbr.bamboo.normalMap,
             roughnessMap: this.pbr.bamboo.roughnessMap,
@@ -139,6 +279,33 @@ export class Arena {
             roughness: 0.58,
             metalness: 0.08
         });
+        this.bambooMeshes = [];
+        this.rockMeshes = [];
+
+        // Grainy triplanar PBR materials (The World of Dark — unstretched cliff & bamboo grain!)
+        this.rockMat = applyTriplanarMapping(new THREE.MeshStandardMaterial({
+            map: this.pbr.stone.map,
+            normalMap: this.pbr.stone.normalMap,
+            roughnessMap: this.pbr.stone.roughnessMap,
+            color: 0x9b92b8,
+            roughness: 0.88,
+            metalness: 0.08
+        }), { scale: 0.09, sharpness: 4.0 });
+        this.grassMat = new THREE.MeshStandardMaterial({
+            map: this.pbr.stone.map,
+            roughnessMap: this.pbr.stone.roughnessMap,
+            color: 0x3b8a78,
+            roughness: 0.72,
+            metalness: 0.05
+        });
+        this.bambooMat = applyTriplanarMapping(new THREE.MeshStandardMaterial({
+            map: this.pbr.bamboo.map,
+            normalMap: this.pbr.bamboo.normalMap,
+            roughnessMap: this.pbr.bamboo.roughnessMap,
+            color: 0x86c982,
+            roughness: 0.58,
+            metalness: 0.08
+        }), { scale: 0.12, sharpness: 3.5 });
         this.woodMat = new THREE.MeshStandardMaterial({
             map: this.pbr.wood.map,
             normalMap: this.pbr.wood.normalMap,
@@ -221,10 +388,21 @@ export class Arena {
         const group = new THREE.Group();
         group.position.set(cfg.x, cfg.y, cfg.z);
 
-        const rock = new THREE.Mesh(new THREE.ConeGeometry(cfg.r, cfg.r * 1.45, 7).rotateX(Math.PI), this.rockMat);
-        rock.position.y = -cfg.r * 0.72;
+        const rockDepth = cfg.r * 1.55;
+        const rockGeo = buildErodedIslandBottomGeometry(cfg.r, rockDepth, 1000 + idx * 73, 22, 12);
+        const rock = new THREE.Mesh(rockGeo, this.islandRockMatHigh || this.rockMat);
+        rock.position.y = -rockDepth * 0.5 - 1.2;
         rock.receiveShadow = true;
         group.add(rock);
+        this.islandRocks.push(rock);
+
+        // Classic inverted cone bottom for The Festive Village
+        const classicRock = new THREE.Mesh(new THREE.ConeGeometry(cfg.r, cfg.r * 1.45, 7).rotateX(Math.PI), this.rockMat);
+        classicRock.position.y = -cfg.r * 0.72;
+        classicRock.receiveShadow = true;
+        classicRock.visible = false;
+        group.add(classicRock);
+        this.classicIslandRocks.push(classicRock);
 
         const deck = new THREE.Mesh(new THREE.CylinderGeometry(cfg.r, cfg.r * 0.92, 3.2, 8), this.grassMat);
         deck.receiveShadow = true;
@@ -255,6 +433,7 @@ export class Arena {
             const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.6, sh, 6), this.bambooMat);
             stalk.position.set(Math.cos(ang) * d, 1.5 + sh * 0.5, Math.sin(ang) * d);
             group.add(stalk);
+            this.bambooMeshes.push(stalk);
         }
 
         // Destructible Pagoda Tower
@@ -319,6 +498,8 @@ export class Arena {
         const tiers = Math.max(3, Math.floor(height / 14));
         const tierH = height / tiers;
         const neonMat = new THREE.MeshBasicMaterial({ color: accentColor });
+        const windowMat = createInteriorWindowMaterial(accentColor, { roomsX: 3.0, roomsY: 2.0, depth: 0.9 });
+        this.interiorMats.push(windowMat);
 
         for (let t = 0; t < tiers; t++) {
             const shrink = 1 - t * 0.13;
@@ -332,6 +513,27 @@ export class Arena {
             body.castShadow = true;
             body.receiveShadow = true;
             towerGroup.add(body);
+            if (baseMat === this.bambooMat) this.bambooMeshes.push(body);
+
+            // Interior-mapped fake 3D glowing rooms behind windows on all 4 sides
+            const winW = w * 0.84;
+            const winH = tierH * 0.56;
+            const winGeo = new THREE.PlaneGeometry(winW, winH);
+            const winY = yBase + tierH * 0.41;
+            const half = w * 0.5 + 0.08;
+            const sides = [
+                { pos: [0, winY, half], rotY: 0 },
+                { pos: [0, winY, -half], rotY: Math.PI },
+                { pos: [half, winY, 0], rotY: Math.PI / 2 },
+                { pos: [-half, winY, 0], rotY: -Math.PI / 2 }
+            ];
+            for (const s of sides) {
+                const winMesh = new THREE.Mesh(winGeo, windowMat);
+                winMesh.position.set(s.pos[0], s.pos[1], s.pos[2]);
+                winMesh.rotation.y = s.rotY;
+                towerGroup.add(winMesh);
+                this.interiorMeshes.push(winMesh);
+            }
 
             const strip = new THREE.Mesh(new THREE.BoxGeometry(w + 0.3, 0.65, w + 0.3), neonMat);
             strip.position.y = yBase + tierH * 0.45;
@@ -359,6 +561,7 @@ export class Arena {
         group.position.set(x, y, z);
 
         const stalk = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.65, radius, height, 6), this.bambooMat);
+        this.bambooMeshes.push(stalk);
         stalk.position.y = height * 0.5;
         stalk.castShadow = true;
         group.add(stalk);
@@ -481,6 +684,11 @@ export class Arena {
     }
 
     generateClouds() {
+        this.volumetricClouds = new VolumetricClouds(this.scene, this.sunDir);
+        this.volumetricClouds.setQuality(this.quality);
+
+        // Classic bright low-poly clouds for The Festive Village
+        this.classicCloudGroup = new THREE.Group();
         const cloudMat = new THREE.MeshStandardMaterial({
             color: 0xffe4cc,
             emissive: 0x7d4c68,
@@ -490,7 +698,6 @@ export class Arena {
             transparent: true,
             opacity: 0.68
         });
-
         for (let i = 0; i < 22; i++) {
             const g = new THREE.Group();
             const puffs = 3 + (i % 3);
@@ -503,9 +710,11 @@ export class Arena {
             const ang = (i / 22) * Math.PI * 2;
             const dist = 210 + this.rand() * 135;
             g.position.set(Math.cos(ang) * dist, 52 + this.rand() * 65, Math.sin(ang) * dist);
-            this.scene.add(g);
-            this.clouds.push({ mesh: g, speed: 1.5 + this.rand() * 2.5 });
+            this.classicCloudGroup.add(g);
+            this.classicClouds.push({ mesh: g, speed: 1.5 + this.rand() * 2.5 });
         }
+        this.classicCloudGroup.visible = false;
+        this.scene.add(this.classicCloudGroup);
     }
 
     /** Check if a projectile hits a destructible tower/bridge/rock */
@@ -525,6 +734,11 @@ export class Arena {
         if (state.alive === false && s.alive) {
             s.alive = false;
             s.group.visible = false;
+            // Voronoi fracture shatter for destroyed towers & spires
+            if (this.voronoiFracture) {
+                const towerH = s.type === 'tower' ? 54 : 36;
+                this.voronoiFracture.shatterTower(s.pos, towerH, s.color || 0x00f2fe, s.color || 0x86c982, s.pos.y - towerH * 0.45);
+            }
             if (effects) {
                 effects.spawnExplosion(s.pos, 0xffaa33, 24);
                 effects.spawnBreakDebris(s.pos, s.color, 18);
@@ -544,8 +758,24 @@ export class Arena {
         }
     }
 
-    update(dt) {
+    update(dt, camera = null) {
         this.time += dt;
+
+        for (const m of this.interiorMats) {
+            m.uniforms.uTime.value = this.time;
+        }
+        if (this.volumetricClouds && this.world === 'dark') {
+            this.volumetricClouds.update(dt, camera);
+        }
+        if (this.world === 'festive') {
+            for (const c of this.classicClouds) {
+                c.mesh.position.x += c.speed * dt;
+                if (c.mesh.position.x > 360) c.mesh.position.x = -360;
+            }
+        }
+        if (this.voronoiFracture) {
+            this.voronoiFracture.update(dt);
+        }
 
         // Animate ocean waves smoothly
         if (this.seaGeo) {

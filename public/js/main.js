@@ -2,6 +2,9 @@ import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { GodRaysShader, ShockwaveShader } from './game/PostFXShaders.js';
 
 import { Drone } from './game/Drone.js';
 import { Arena } from './game/Arena.js';
@@ -10,6 +13,7 @@ import { PowerupSystem } from './game/Powerups.js';
 import { AIBotSystem } from './game/AIBots.js';
 import { EffectsSystem } from './game/Effects.js';
 import { WeatherSystem } from './game/Weather.js';
+import { WorldProps } from './game/WorldProps.js';
 import { SkinPreview } from './game/SkinPreview.js';
 import { Minimap } from './game/Minimap.js';
 import { audio } from './game/Audio.js';
@@ -35,10 +39,19 @@ renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.32;
 
-// TONED-DOWN BLOOM POST-PROCESSING (with safe fallback)
+// TONED-DOWN BLOOM + CREPUSCULAR GOD RAYS + SHOCKWAVE DISTORTION (with safe fallback)
 let composer = null;
 let bloomPass = null;
+let godRaysPass = null;
+let shockwavePass = null;
 let useBloom = true;
+const activeShockwaves = [
+    { x: 0.5, y: 0.5, progress: 2.0, strength: 0.0 },
+    { x: 0.5, y: 0.5, progress: 2.0, strength: 0.0 },
+    { x: 0.5, y: 0.5, progress: 2.0, strength: 0.0 }
+];
+let shockwaveCursor = 0;
+
 try {
     composer = new EffectComposer(renderer);
     composer.addPass(new RenderPass(scene, camera));
@@ -49,9 +62,37 @@ try {
         0.86
     );
     composer.addPass(bloomPass);
+
+    godRaysPass = new ShaderPass(GodRaysShader);
+    godRaysPass.uniforms.uSunPos.value = new THREE.Vector2(0.65, 0.72);
+    godRaysPass.uniforms.uRayColor.value = new THREE.Vector3(1.0, 0.78, 0.45);
+    composer.addPass(godRaysPass);
+
+    shockwavePass = new ShaderPass(ShockwaveShader);
+    shockwavePass.uniforms.uAspect.value = window.innerWidth / Math.max(1, window.innerHeight);
+    shockwavePass.uniforms.uWave0.value = new THREE.Vector4(0.5, 0.5, 2.0, 0.0);
+    shockwavePass.uniforms.uWave1.value = new THREE.Vector4(0.5, 0.5, 2.0, 0.0);
+    shockwavePass.uniforms.uWave2.value = new THREE.Vector4(0.5, 0.5, 2.0, 0.0);
+    composer.addPass(shockwavePass);
+
+    // OutputPass restores ACESFilmic tone mapping + linear-to-sRGB gamma!
+    // Fixes dark/crushed bamboo, pagodas, and sky inside EffectComposer.
+    composer.addPass(new OutputPass());
 } catch (e) {
     composer = null;
     useBloom = false;
+}
+
+function triggerShockwave(worldPos, strength = 0.036) {
+    if (!shockwavePass || !useBloom) return;
+    const proj = worldPos.clone().project(camera);
+    if (proj.z > 1.0) return; // behind camera
+    const w = activeShockwaves[shockwaveCursor];
+    shockwaveCursor = (shockwaveCursor + 1) % activeShockwaves.length;
+    w.x = proj.x * 0.5 + 0.5;
+    w.y = proj.y * 0.5 + 0.5;
+    w.progress = 0.0;
+    w.strength = strength;
 }
 
 // BRIGHT HEMISPHERE FILL + GOLDEN KEY + COOL RIM (no pure black silhouettes!)
@@ -80,7 +121,9 @@ const projectiles = new ProjectileSystem(scene);
 const powerups = new PowerupSystem(scene);
 const bots = new AIBotSystem(scene);
 const effects = new EffectsSystem(scene);
+effects.onExplosion = (pos) => triggerShockwave(pos, 0.04);
 const weather = new WeatherSystem(scene, { hemiLight, sunLight });
+const worldProps = new WorldProps(scene, effects);
 const skinPreview = new SkinPreview('skin-preview-canvas');
 const minimap = new Minimap('minimap-canvas');
 const mobileJoystick = new MobileJoystick();
@@ -263,28 +306,105 @@ function applyGraphicsQuality(q) {
     const quality = ['low', 'medium', 'high'].includes(q) ? q : 'medium';
     localStorage.setItem('bambocrash_graphics', quality);
     if (settingGraphics) settingGraphics.value = quality;
+    arena.setQuality(quality);
     effects.setQuality(quality);
     weather.setQuality(quality);
+    worldProps.setQuality(quality);
 
     if (quality === 'low') {
         renderer.setPixelRatio(1);
         renderer.shadowMap.enabled = false;
         useBloom = false;
+        if (godRaysPass) godRaysPass.uniforms.uSamples.value = 0;
         filmGrainEl?.classList.add('disabled');
     } else if (quality === 'medium') {
         renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
         renderer.shadowMap.enabled = false;
         useBloom = !!composer;
         if (bloomPass) bloomPass.strength = 0.22;
+        if (godRaysPass) godRaysPass.uniforms.uSamples.value = 16;
         filmGrainEl?.classList.remove('disabled');
     } else {
         renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
         renderer.shadowMap.enabled = true;
         useBloom = !!composer;
         if (bloomPass) bloomPass.strength = 0.28;
+        if (godRaysPass) godRaysPass.uniforms.uSamples.value = 28;
         filmGrainEl?.classList.remove('disabled');
     }
 }
+// WORLD SELECTOR: 'festive' (The Festive Village) vs 'dark' (The World of Dark)
+const settingWorld = document.getElementById('setting-world');
+const worldBtns = document.querySelectorAll('.world-btn');
+let currentWorld = 'dark';
+
+function applyWorld(worldName) {
+    currentWorld = worldName === 'festive' ? 'festive' : 'dark';
+    localStorage.setItem('bambocrash_world', currentWorld);
+
+    worldBtns.forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.world === currentWorld);
+    });
+    if (settingWorld) settingWorld.value = currentWorld;
+
+    arena.setWorld(currentWorld);
+    weather.setWorld(currentWorld);
+    worldProps.setWorld(currentWorld);
+
+    if (currentWorld === 'festive') {
+        // Exact bright, cheerful classic golden-hour atmosphere + lanterns & fireworks!
+        scene.background.setHex(0x52345d);
+        if (scene.fog) {
+            scene.fog.color.setHex(0x7c4b68);
+            scene.fog.density = 0.0014;
+        }
+        hemiLight.color.setHex(0xffd0a0);
+        hemiLight.groundColor.setHex(0x4b5188);
+        hemiLight.intensity = 1.55;
+        sunLight.color.setHex(0xffd099);
+        sunLight.intensity = 1.42;
+        cyanRimLight.color.setHex(0x66e8ff);
+        cyanRimLight.intensity = 0.78;
+        renderer.toneMappingExposure = 1.38;
+        if (godRaysPass) {
+            godRaysPass.uniforms.uExposure.value = 0.0;
+        }
+        if (bloomPass) bloomPass.strength = 0.28;
+    } else {
+        // Dark-reddish crimson blood-sky atmosphere
+        scene.background.setHex(0x16040a);
+        if (scene.fog) {
+            scene.fog.color.setHex(0x2d0a12);
+            scene.fog.density = 0.0017;
+        }
+        hemiLight.color.setHex(0xff5238);
+        hemiLight.groundColor.setHex(0x2b0a14);
+        hemiLight.intensity = 0.82;
+        sunLight.color.setHex(0xff4a2b);
+        sunLight.intensity = 1.24;
+        cyanRimLight.color.setHex(0xff3838);
+        cyanRimLight.intensity = 0.72;
+        renderer.toneMappingExposure = 1.22;
+        if (godRaysPass) {
+            godRaysPass.uniforms.uExposure.value = 0.30;
+            godRaysPass.uniforms.uRayColor.value.set(1.0, 0.34, 0.18);
+        }
+    }
+}
+
+worldBtns.forEach(btn => {
+    btn.addEventListener('click', () => {
+        audio.unlock();
+        applyWorld(btn.dataset.world);
+    });
+});
+if (settingWorld) {
+    settingWorld.addEventListener('change', () => applyWorld(settingWorld.value));
+}
+
+const savedWorld = localStorage.getItem('bambocrash_world') || 'dark';
+applyWorld(savedWorld);
+
 const defaultGfx = localStorage.getItem('bambocrash_graphics') ||
     (window.matchMedia('(pointer: coarse)').matches ? 'medium' : 'high');
 applyGraphicsQuality(defaultGfx);
@@ -857,12 +977,37 @@ window.addEventListener('resize', () => {
     renderer.setSize(window.innerWidth, window.innerHeight);
     if (composer) composer.setSize(window.innerWidth, window.innerHeight);
     if (bloomPass) bloomPass.setSize(window.innerWidth, window.innerHeight);
+    if (shockwavePass) shockwavePass.uniforms.uAspect.value = window.innerWidth / Math.max(1, window.innerHeight);
     effects.resizeSpeedCanvas();
 });
 
+const _sunWorld = new THREE.Vector3();
+const _camForward = new THREE.Vector3();
+
 // MAIN LOOP (also renders cinematic menu background!)
-function renderScene() {
+function renderScene(dt = 0.016) {
     if (useBloom && composer) {
+        // Project sun into screen space for crepuscular god rays
+        if (godRaysPass && arena.sunDir) {
+            _sunWorld.copy(camera.position).addScaledVector(arena.sunDir, 500);
+            _camForward.set(0, 0, -1).applyQuaternion(camera.quaternion);
+            const facingSun = _camForward.dot(arena.sunDir);
+            const projected = _sunWorld.project(camera);
+            godRaysPass.uniforms.uSunPos.value.set(projected.x * 0.5 + 0.5, projected.y * 0.5 + 0.5);
+            const vis = Math.max(0, Math.min(1, (facingSun + 0.12) * 1.35));
+            godRaysPass.uniforms.uVisibility.value = vis;
+        }
+        // Advance active screen-space shockwave distortion ripples
+        if (shockwavePass) {
+            for (let i = 0; i < activeShockwaves.length; i++) {
+                const w = activeShockwaves[i];
+                if (w.progress < 1.0) {
+                    w.progress += dt * 1.85;
+                }
+                const key = i === 0 ? 'uWave0' : i === 1 ? 'uWave1' : 'uWave2';
+                shockwavePass.uniforms[key].value.set(w.x, w.y, w.progress, w.strength);
+            }
+        }
         composer.render();
     } else {
         renderer.render(scene, camera);
@@ -874,9 +1019,10 @@ function animate() {
     let dt = clock.getDelta();
     if (dt > 0.08) dt = 0.08;
 
-    arena.update(dt);
+    arena.update(dt, camera);
     powerups.update(dt);
     weather.update(dt, player, audio);
+    worldProps.update(dt);
 
     // Pause key handling
     if (input.isPressed('KeyP')) {
@@ -1162,9 +1308,15 @@ function animate() {
         input.mouseDelta.y = 0;
     }
 
-    const desiredFov = (player.isBoosting || player.windBoostTime > 0) ? 90 : 75 + Math.min(8, speedMag * 0.08);
-    if (Math.abs(camera.fov - desiredFov) > 0.1) {
-        camera.fov = THREE.MathUtils.lerp(camera.fov, desiredFov, Math.min(1, 6 * dt));
+    // Speed-based FOV kick (smooth spring-damped warp up to 98° on boost/wind tunnel)
+    const speedRatio = Math.max(0, Math.min(1, speedMag / Math.max(1, player.boostSpeed)));
+    const desiredFov = player.windBoostTime > 0
+        ? 98
+        : player.isBoosting
+            ? 88 + speedRatio * 7
+            : 75 + speedRatio * 9;
+    if (Math.abs(camera.fov - desiredFov) > 0.08) {
+        camera.fov = THREE.MathUtils.lerp(camera.fov, desiredFov, Math.min(1, 7.5 * dt));
         camera.updateProjectionMatrix();
     }
 
@@ -1231,7 +1383,7 @@ function animate() {
         minimap.render(player, arena, socketManager ? socketManager.otherPlayers : {}, bots.bots, powerups.powerups);
     }
 
-    renderScene();
+    renderScene(dt);
 }
 
 animate();

@@ -233,6 +233,52 @@ export function createDroneMesh(skin = 'drone') {
             thrusters.push(thr);
         });
 
+        // Supersonic vapor cone (Prandtl-Glauert condensation cloud) around fuselage
+        const vaporGeo = new THREE.ConeGeometry(3.4, 5.2, 24, 4, true).rotateX(Math.PI / 2);
+        const vaporMat = new THREE.ShaderMaterial({
+            transparent: true,
+            depthWrite: false,
+            side: THREE.DoubleSide,
+            blending: THREE.AdditiveBlending,
+            uniforms: {
+                uIntensity: { value: 0.0 },
+                uTime: { value: 0.0 }
+            },
+            vertexShader: /* glsl */ `
+                varying vec2 vUv;
+                varying vec3 vNormalView;
+                varying vec3 vViewPos;
+                void main() {
+                    vUv = uv;
+                    vNormalView = normalize(normalMatrix * normal);
+                    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+                    vViewPos = -mv.xyz;
+                    gl_Position = projectionMatrix * mv;
+                }
+            `,
+            fragmentShader: /* glsl */ `
+                uniform float uIntensity;
+                uniform float uTime;
+                varying vec2 vUv;
+                varying vec3 vNormalView;
+                varying vec3 vViewPos;
+                void main() {
+                    if (uIntensity <= 0.01) discard;
+                    float fresnel = pow(1.0 - abs(dot(normalize(vNormalView), normalize(vViewPos))), 1.4);
+                    float edge = smoothstep(0.0, 0.28, vUv.y) * smoothstep(1.0, 0.12, vUv.y);
+                    float shock = 0.72 + 0.28 * sin(vUv.y * 28.0 - uTime * 22.0);
+                    float alpha = edge * (0.4 + fresnel * 0.85) * shock * uIntensity * 0.72;
+                    vec3 col = mix(vec3(0.75, 0.93, 1.0), vec3(1.0, 0.96, 0.92), vUv.y);
+                    gl_FragColor = vec4(col, alpha);
+                }
+            `
+        });
+        const vaporCone = new THREE.Mesh(vaporGeo, vaporMat);
+        vaporCone.position.set(0, 0.05, 0.35);
+        vaporCone.visible = false;
+        visualGroup.add(vaporCone);
+        visualGroup.userData.vaporCone = vaporCone;
+
     } else {
         // Drone: Carbon fibre body, spinning blurred rotors, glowing LEDs
         const carbonMat = new THREE.MeshStandardMaterial({
@@ -340,6 +386,111 @@ export class Drone {
         this.lastHit = 0;
         this.bankZ = 0;
         this.pitchX = 0;
+
+        // Quaternion flight state (smooth banking & barrel rolls without gimbal lock)
+        this.visualQuat = new THREE.Quaternion();
+        this.rollAngle = 0;
+        this._qYaw = new THREE.Quaternion();
+        this._qPitch = new THREE.Quaternion();
+        this._qRoll = new THREE.Quaternion();
+        this._axisY = new THREE.Vector3(0, 1, 0);
+        this._axisX = new THREE.Vector3(1, 0, 0);
+        this._axisZ = new THREE.Vector3(0, 0, 1);
+
+        // Vapor cone reference (Fighter Jet)
+        this.vaporCone = this.visualGroup.userData.vaporCone || null;
+        this.vaporAmount = 0;
+
+        // Dual wingtip ribbon contrails
+        this.contrailSegments = 22;
+        this.contrails = [];
+        const wingX = skin === 'jet' ? 3.15 : skin === 'bat' ? 3.7 : skin === 'bamboo' ? 2.4 : 1.75;
+        const wingZ = skin === 'jet' ? 1.45 : skin === 'bat' ? 0.25 : 1.1;
+        this._buildWingtipContrail(new THREE.Vector3(-wingX, 0.05, wingZ));
+        this._buildWingtipContrail(new THREE.Vector3(wingX, 0.05, wingZ));
+    }
+
+    _buildWingtipContrail(localOffset) {
+        const segs = this.contrailSegments;
+        const positions = new Float32Array((segs + 1) * 2 * 3);
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+
+        const indices = [];
+        for (let i = 0; i < segs; i++) {
+            const a = i * 2;
+            const b = a + 1;
+            const c = a + 2;
+            const d = a + 3;
+            indices.push(a, b, c, b, d, c);
+        }
+        geo.setIndex(indices);
+
+        const mat = new THREE.MeshBasicMaterial({
+            color: this.skin === 'jet' ? 0xe0f7ff : this.config.trailColor,
+            transparent: true,
+            opacity: 0.0,
+            side: THREE.DoubleSide,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false
+        });
+        const ribbon = new THREE.Mesh(geo, mat);
+        ribbon.frustumCulled = false;
+        this.scene.add(ribbon);
+
+        const history = [];
+        for (let i = 0; i <= segs; i++) {
+            history.push(new THREE.Vector3());
+        }
+        this.contrails.push({ localOffset, ribbon, mat, geo, history, initialized: false });
+    }
+
+    _updateContrails(dt, speedMag) {
+        const intensity = Math.max(0, Math.min(1,
+            (this.isBoosting ? 0.92 : 0) +
+            (this.windBoostTime > 0 ? 0.85 : 0) +
+            (speedMag > 26 ? (speedMag - 26) / 68 : 0) * 0.52
+        ));
+        const halfWidthBase = this.isBoosting ? 0.42 : 0.22;
+
+        const worldTip = new THREE.Vector3();
+        const right = new THREE.Vector3(1, 0, 0).applyQuaternion(this.mesh.quaternion).applyQuaternion(this.visualGroup.quaternion);
+
+        for (const c of this.contrails) {
+            c.mat.opacity = THREE.MathUtils.lerp(c.mat.opacity, intensity * 0.58, Math.min(1, dt * 8));
+            worldTip.copy(c.localOffset)
+                .multiplyScalar(1.4)
+                .applyQuaternion(this.visualGroup.quaternion)
+                .add(this.visualGroup.position)
+                .applyQuaternion(this.mesh.quaternion)
+                .add(this.mesh.position);
+
+            if (!c.initialized) {
+                for (let i = 0; i < c.history.length; i++) c.history[i].copy(worldTip);
+                c.initialized = true;
+            } else {
+                for (let i = c.history.length - 1; i > 0; i--) {
+                    c.history[i].copy(c.history[i - 1]);
+                }
+                c.history[0].copy(worldTip);
+            }
+
+            const posAttr = c.geo.attributes.position;
+            const arr = posAttr.array;
+            for (let i = 0; i < c.history.length; i++) {
+                const t = i / (c.history.length - 1);
+                const w = halfWidthBase * (1 - t * 0.88);
+                const p = c.history[i];
+                const idx = i * 6;
+                arr[idx] = p.x - right.x * w;
+                arr[idx + 1] = p.y - right.y * w;
+                arr[idx + 2] = p.z - right.z * w;
+                arr[idx + 3] = p.x + right.x * w;
+                arr[idx + 4] = p.y + right.y * w;
+                arr[idx + 5] = p.z + right.z * w;
+            }
+            posAttr.needsUpdate = true;
+        }
     }
 
     applyKnockback(origin, strength = 45, maxDist = 60) {
@@ -447,7 +598,9 @@ export class Drone {
             dYaw += input.mouseDelta.x * 0.0024 * sens;
             input.mouseDelta.x = 0;
         }
-        this.mesh.rotation.y -= dYaw;
+        // Quaternion yaw update (avoids Euler gimbal lock)
+        this._qYaw.setFromAxisAngle(this._axisY, -dYaw);
+        this.mesh.quaternion.multiply(this._qYaw).normalize();
 
         const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(this.mesh.quaternion);
         const targetVelocity = forward.clone().multiplyScalar(thrust * effectiveSpeed);
@@ -458,19 +611,48 @@ export class Drone {
         this.velocity.lerp(targetVelocity, accelFactor);
         this.mesh.position.addScaledVector(this.velocity, dt);
 
-        // Idle hover bob + banking + damage wobble
+        // Idle hover bob + quaternion banking/pitching/barrel-roll without gimbal lock
         const idleBob = Math.sin(nowSec * 3.1) * 0.12;
         const dmgWobble = this.damageAnimTime > 0 ? Math.sin(nowSec * 45) * 0.22 : 0;
-        const rotFactor = 1 - Math.exp(-7.5 * dt);
-        const targetPitch = -thrust * 0.24 - lift * 0.14;
-        const targetBank = -turn * 0.48;
+        const rotFactor = 1 - Math.exp(-8.5 * dt);
+        const targetPitch = -thrust * 0.26 - lift * 0.18;
+        // Deep agile bank while turning; full smooth roll when boosting & turning hard!
+        const targetBank = -turn * (this.isBoosting ? 1.18 : 0.62);
         this.pitchX = THREE.MathUtils.lerp(this.pitchX, targetPitch, rotFactor);
         this.bankZ = THREE.MathUtils.lerp(this.bankZ, targetBank, rotFactor);
-        this.visualGroup.position.y = idleBob;
-        this.visualGroup.rotation.x = this.pitchX + dmgWobble * 0.5;
-        this.visualGroup.rotation.z = this.bankZ + dmgWobble;
 
-        const thrScale = 0.65 + (this.velocity.length() / this.boostSpeed) * 1.15 + (this.isBoosting ? 0.55 : 0);
+        if (this.isBoosting && Math.abs(turn) > 0.85) {
+            this.rollAngle += -turn * 4.4 * dt; // Silky quaternion barrel roll to slip through narrow gaps
+        } else {
+            // Smoothly unwind excess 2π turns back toward neutral bank
+            const wrapped = ((this.rollAngle + Math.PI) % (Math.PI * 2)) - Math.PI;
+            this.rollAngle = THREE.MathUtils.lerp(wrapped, 0, Math.min(1, 5.5 * dt));
+        }
+
+        this._qPitch.setFromAxisAngle(this._axisX, this.pitchX + dmgWobble * 0.5);
+        this._qRoll.setFromAxisAngle(this._axisZ, this.bankZ + this.rollAngle + dmgWobble);
+        this.visualQuat.copy(this._qRoll).multiply(this._qPitch).normalize();
+        this.visualGroup.position.y = idleBob;
+        this.visualGroup.quaternion.slerp(this.visualQuat, Math.min(1, 14 * dt));
+
+        // Fighter Jet vapor cone snaps in at top boost speed
+        const speedMag = this.velocity.length();
+        if (this.vaporCone) {
+            const wantVapor = this.isBoosting || this.windBoostTime > 0 || speedMag > this.boostSpeed * 0.88;
+            this.vaporAmount = THREE.MathUtils.lerp(this.vaporAmount, wantVapor ? 1.0 : 0.0, Math.min(1, dt * (wantVapor ? 14 : 6)));
+            this.vaporCone.visible = this.vaporAmount > 0.02;
+            if (this.vaporCone.visible) {
+                this.vaporCone.material.uniforms.uIntensity.value = this.vaporAmount;
+                this.vaporCone.material.uniforms.uTime.value = nowSec;
+                const s = 0.85 + this.vaporAmount * 0.25 + Math.sin(nowSec * 36) * 0.04;
+                this.vaporCone.scale.set(s, s, 0.9 + this.vaporAmount * 0.3);
+            }
+        }
+
+        // Wingtip ribbon contrails
+        this._updateContrails(dt, speedMag);
+
+        const thrScale = 0.65 + (speedMag / this.boostSpeed) * 1.15 + (this.isBoosting ? 0.55 : 0);
         this.thrusters.forEach(t => {
             t.scale.set(1, thrScale + Math.sin(performance.now() * 0.05) * 0.12, 1);
         });
