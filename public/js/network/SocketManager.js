@@ -29,22 +29,26 @@ export class SocketManager {
         }, 2000);
     }
 
-    quickPlay(username, skin) {
+    quickPlay(username, skin, world = 'festive') {
         this.username = username;
         this.skin = skin;
-        this.socket.emit('quickPlay', { username, skin });
+        this.socket.emit('quickPlay', { username, skin, world });
     }
 
-    createRoom(username, skin) {
+    createRoom(username, skin, world = 'festive') {
         this.username = username;
         this.skin = skin;
-        this.socket.emit('createRoom', { username, skin });
+        this.socket.emit('createRoom', { username, skin, world });
     }
 
     joinRoom(roomCode, username, skin) {
         this.username = username;
         this.skin = skin;
         this.socket.emit('joinRoom', { room: roomCode, username, skin });
+    }
+
+    setRoomWorld(world) {
+        this.socket.emit('setRoomWorld', { world });
     }
 
     startPrivateMatch() {

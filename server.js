@@ -31,7 +31,12 @@ const players = {};      // socketId -> { id, username, skin, room, position, ro
 const roomsState = {};   // roomCode -> room object
 
 const WEATHER_MODES = ['clear', 'rain', 'thunderstorm', 'fog'];
+const ALLOWED_WORLDS = ['festive', 'dark'];
 const STRUCT_RESPAWN_MS = 30000;
+
+function sanitizeWorld(w, fallback = 'festive') {
+    return ALLOWED_WORLDS.includes(w) ? w : fallback;
+}
 
 function randomWindForWeather(mode) {
     if (mode === 'thunderstorm') return { x: (Math.random() - 0.5) * 14, z: (Math.random() - 0.5) * 14 };
@@ -55,6 +60,7 @@ function ensurePublicRoom() {
             weather: 'clear',
             wind: { x: 1.5, z: -1.0 },
             weatherTimer: 40,
+            world: 'festive',
             destructibles: {}
         };
     }
@@ -125,6 +131,8 @@ function broadcastRoomState(roomCode) {
         maxPlayers: room.maxPlayers,
         roundTime: room.roundTime,
         roundActive: room.roundActive,
+        world: room.world,
+        weather: room.weather,
         players: playerList
     });
     io.to(roomCode).emit('playerCount', humanCount);
@@ -215,6 +223,7 @@ function addPlayerToRoom(socket, room, username, skin) {
         botCount: getBotCountForRoom(room),
         maxPlayers: room.maxPlayers,
         roundTime: room.roundTime,
+        world: room.world,
         weather: room.weather,
         wind: room.wind,
         destructibles: room.destructibles
@@ -271,10 +280,25 @@ io.on('connection', (socket) => {
             weather: 'clear',
             wind: { x: 1.0, z: -0.5 },
             weatherTimer: 40,
+            world: sanitizeWorld(data.world, 'festive'),
             destructibles: {}
         };
-        console.log(`Created private room: ${code} by ${socket.id}`);
+        console.log(`Created private room: ${code} by ${socket.id} (${roomsState[code].world})`);
         addPlayerToRoom(socket, roomsState[code], data.username, data.skin);
+    });
+
+    // Sync world choice across all players in the same room
+    socket.on('setRoomWorld', (data = {}) => {
+        const p = players[socket.id];
+        if (!p) return;
+        const room = roomsState[p.room];
+        if (!room) return;
+        const nextWorld = sanitizeWorld(data.world, room.world);
+        if (room.world === nextWorld) return;
+        // Private rooms: only host changes the room's world; public: sync to room
+        if (room.mode === 'private' && room.hostId && room.hostId !== socket.id) return;
+        room.world = nextWorld;
+        io.to(room.code).emit('worldUpdate', { world: room.world });
     });
 
     // 3. JOIN PRIVATE ROOM -> join ONLY if it exists, NEVER create from typed code

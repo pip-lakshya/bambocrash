@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { getPBRTextures } from './Textures.js';
-import { buildErodedTerrainGeometry, buildErodedIslandBottomGeometry } from './HydraulicErosion.js';
+import { buildErodedTerrainGeometry, buildErodedIslandBottomGeometry, sampleErodedTerrainHeight } from './HydraulicErosion.js';
 import { applyTriplanarMapping } from './TriplanarMaterial.js';
 import { createInteriorWindowMaterial } from './InteriorMapping.js';
 import { VolumetricClouds } from './VolumetricClouds.js';
@@ -114,19 +114,54 @@ export class Arena {
         this.waterMesh.receiveShadow = true;
         this.scene.add(this.waterMesh);
 
-        // Soft drifting cloud-carpet rings floating just above the sea (The Festive Village)
+        // Soft animated drifting cloud-sea above the shimmering ocean (The Festive Village — replaces flat rings!)
         this.classicMistGroup = new THREE.Group();
-        const mistMat = new THREE.MeshBasicMaterial({
-            color: 0xffd7c2,
+        this.cloudSeaMat = new THREE.ShaderMaterial({
             transparent: true,
-            opacity: 0.14
+            depthWrite: false,
+            uniforms: {
+                uTime: { value: 0 },
+                uColorA: { value: new THREE.Color(0xffe7d4) },
+                uColorB: { value: new THREE.Color(0xd2b7e6) }
+            },
+            vertexShader: /* glsl */ `
+                varying vec2 vUv;
+                varying vec3 vWorldPos;
+                void main() {
+                    vUv = uv;
+                    vec4 wp = modelMatrix * vec4(position, 1.0);
+                    vWorldPos = wp.xyz;
+                    gl_Position = projectionMatrix * viewMatrix * wp;
+                }
+            `,
+            fragmentShader: /* glsl */ `
+                uniform float uTime;
+                uniform vec3 uColorA;
+                uniform vec3 uColorB;
+                varying vec2 vUv;
+                varying vec3 vWorldPos;
+
+                float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123); }
+                float noise(vec2 p) {
+                    vec2 i = floor(p);
+                    vec2 f = fract(p);
+                    vec2 u = f * f * (3.0 - 2.0 * f);
+                    return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),
+                               mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
+                }
+                void main() {
+                    vec2 p = vWorldPos.xz * 0.011 + vec2(uTime * 0.035, uTime * 0.015);
+                    float n = noise(p) * 0.58 + noise(p * 2.1 - uTime * 0.025) * 0.30 + noise(p * 4.2) * 0.12;
+                    float distFade = 1.0 - smoothstep(140.0, 520.0, length(vWorldPos.xz));
+                    float wisps = smoothstep(0.36, 0.78, n);
+                    vec3 col = mix(uColorB, uColorA, n);
+                    gl_FragColor = vec4(col, wisps * distFade * 0.42);
+                }
+            `
         });
-        for (let i = 0; i < 4; i++) {
-            const disc = new THREE.Mesh(new THREE.RingGeometry(45 + i * 75, 95 + i * 75, 28), mistMat);
-            disc.rotation.x = -Math.PI / 2;
-            disc.position.y = -50 + i * 2;
-            this.classicMistGroup.add(disc);
-        }
+        const cloudSeaPlane = new THREE.Mesh(new THREE.PlaneGeometry(1150, 1150).rotateX(-Math.PI / 2), this.cloudSeaMat);
+        cloudSeaPlane.position.y = -48;
+        this.classicMistGroup.add(cloudSeaPlane);
         this.scene.add(this.classicMistGroup);
     }
 
@@ -162,6 +197,7 @@ export class Arena {
 
         this.terrainMesh = new THREE.Mesh(terrainGeo, this.terrainMatHigh);
         this.terrainMesh.receiveShadow = true;
+        this.terrainHeightLookup = terrainGeo.userData.heightLookup || null;
         this.scene.add(this.terrainMesh);
 
         // Eroded island cliff materials for Low / Medium / High
@@ -282,12 +318,14 @@ export class Arena {
         this.bambooMeshes = [];
         this.rockMeshes = [];
 
-        // Grainy triplanar PBR materials (The World of Dark — unstretched cliff & bamboo grain!)
+        // Grainy triplanar PBR materials (The World of Dark — subtle rim emissive keeps pillars readable!)
         this.rockMat = applyTriplanarMapping(new THREE.MeshStandardMaterial({
             map: this.pbr.stone.map,
             normalMap: this.pbr.stone.normalMap,
             roughnessMap: this.pbr.stone.roughnessMap,
             color: 0x9b92b8,
+            emissive: 0x3b1824,
+            emissiveIntensity: 0.42,
             roughness: 0.88,
             metalness: 0.08
         }), { scale: 0.09, sharpness: 4.0 });
@@ -303,8 +341,10 @@ export class Arena {
             normalMap: this.pbr.bamboo.normalMap,
             roughnessMap: this.pbr.bamboo.roughnessMap,
             color: 0x86c982,
-            roughness: 0.58,
-            metalness: 0.08
+            emissive: 0x24483a,
+            emissiveIntensity: 0.58,
+            roughness: 0.55,
+            metalness: 0.12
         }), { scale: 0.12, sharpness: 3.5 });
         this.woodMat = new THREE.MeshStandardMaterial({
             map: this.pbr.wood.map,
@@ -487,10 +527,19 @@ export class Arena {
         this.scene.add(group);
 
         const deckBox = new THREE.Box3(
-            new THREE.Vector3(cfg.x - cfg.r * 0.85, cfg.y - 16, cfg.z - cfg.r * 0.85),
-            new THREE.Vector3(cfg.x + cfg.r * 0.85, cfg.y + 1.5, cfg.z + cfg.r * 0.85)
+            new THREE.Vector3(cfg.x - cfg.r * 0.92, cfg.y - cfg.r * 1.48, cfg.z - cfg.r * 0.92),
+            new THREE.Vector3(cfg.x + cfg.r * 0.92, cfg.y + 1.5, cfg.z + cfg.r * 0.92)
         );
-        this.obstacles.push({ mesh: group, box: deckBox, x: cfg.x, z: cfg.z, r: cfg.r * 0.85, type: 'island' });
+        this.obstacles.push({
+            mesh: group,
+            box: deckBox,
+            x: cfg.x,
+            y: cfg.y,
+            z: cfg.z,
+            r: cfg.r * 0.92,
+            rockDepth: cfg.r * 1.55,
+            type: 'island'
+        });
     }
 
     buildPagodaTower(height, accentColor) {
@@ -758,8 +807,20 @@ export class Arena {
         }
     }
 
+    resetDestructibles() {
+        for (const s of this.destructibles.values()) {
+            s.alive = true;
+            s.hp = s.maxHp;
+            if (s.group) s.group.visible = true;
+        }
+    }
+
     update(dt, camera = null) {
         this.time += dt;
+
+        if (this.cloudSeaMat && this.world === 'festive') {
+            this.cloudSeaMat.uniforms.uTime.value = this.time;
+        }
 
         for (const m of this.interiorMats) {
             m.uniforms.uTime.value = this.time;
@@ -820,6 +881,13 @@ export class Arena {
     checkCollision(droneMesh) {
         const p = droneMesh.position;
         const pad = 2.4;
+
+        // Eroded mountain & river valley terrain collision (matches visual heightfield in Dark world!)
+        if (this.world === 'dark' && this.terrainHeightLookup) {
+            const groundY = sampleErodedTerrainHeight(this.terrainHeightLookup, p.x, p.z);
+            if (p.y - 1.8 < groundY) return true;
+        }
+
         const droneBox = new THREE.Box3(
             new THREE.Vector3(p.x - pad, p.y - 1.6, p.z - pad),
             new THREE.Vector3(p.x + pad, p.y + 1.8, p.z + pad)
@@ -828,6 +896,17 @@ export class Arena {
             if (obs.structId) {
                 const d = this.destructibles.get(obs.structId);
                 if (d && !d.alive) continue;
+            }
+            if (obs.type === 'island' && obs.rockDepth) {
+                // Accurate tapered island underside collision matching the sculpted cliffs/cones
+                const dy = obs.y - p.y;
+                if (dy >= -1.8 && dy <= obs.rockDepth) {
+                    const t = Math.max(0, Math.min(1, dy / obs.rockDepth));
+                    const localR = obs.r * (1.0 - t * 0.86) + pad * 0.85;
+                    const distXZ = Math.hypot(p.x - obs.x, p.z - obs.z);
+                    if (distXZ < localR) return true;
+                }
+                continue;
             }
             if (droneBox.intersectsBox(obs.box)) return true;
         }

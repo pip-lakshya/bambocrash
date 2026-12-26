@@ -65,7 +65,9 @@ export function createDroneMesh(skin = 'drone') {
         const b1 = new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.09, 0.48), woodBladeMat);
         const b2 = new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.09, 0.48), woodBladeMat);
         b2.rotation.y = Math.PI / 2;
-        rotor.add(b1, b2);
+        const hubCap = new THREE.Mesh(new THREE.SphereGeometry(0.28, 10, 8), goldMat);
+        hubCap.position.y = 0.14;
+        rotor.add(b1, b2, hubCap);
         const blurDisc = new THREE.Mesh(
             new THREE.CylinderGeometry(2.9, 2.9, 0.03, 24),
             new THREE.MeshBasicMaterial({ color: 0xffe4aa, transparent: true, opacity: 0.22 })
@@ -73,6 +75,16 @@ export function createDroneMesh(skin = 'drone') {
         rotor.add(blurDisc);
         visualGroup.add(rotor);
         rotors.push(rotor);
+
+        // Bamboo node ribs & brass decorative skirt ring
+        const brassRing = new THREE.Mesh(new THREE.TorusGeometry(1.36, 0.07, 6, 20).rotateX(Math.PI / 2), goldMat);
+        brassRing.position.y = -0.4;
+        visualGroup.add(brassRing);
+        [-0.75, 0.75].forEach(x => {
+            const charm = new THREE.Mesh(new THREE.OctahedronGeometry(0.18, 0), new THREE.MeshStandardMaterial({ color: 0xff5544, emissive: 0xff2211, emissiveIntensity: 0.4, roughness: 0.35 }));
+            charm.position.set(x, -0.58, 0.65);
+            visualGroup.add(charm);
+        });
 
         // Forward neon visor
         const visor = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.26, 0.28), neonMat);
@@ -147,6 +159,14 @@ export function createDroneMesh(skin = 'drone') {
             trim.position.set(side * 1.8, 0.02, -0.78);
             const tip = new THREE.Mesh(new THREE.ConeGeometry(0.7, 1.25, 4).rotateZ(side * -Math.PI / 2), goldMat);
             tip.position.set(side * 3.85, 0, 0.12);
+            // Fanning articulated wing finger ribs for richer PBR silhouette
+            const ribGeo = new THREE.CylinderGeometry(0.04, 0.055, 1.9, 5).rotateX(Math.PI / 2);
+            [1.0, 2.0, 3.0].forEach((rx, idx) => {
+                const rib = new THREE.Mesh(ribGeo, goldMat);
+                rib.position.set(side * rx, 0.04, 0.12);
+                rib.rotation.y = side * (-0.18 + idx * 0.16);
+                wGroup.add(rib);
+            });
             wGroup.add(membrane, bone, trim, tip);
             return wGroup;
         };
@@ -186,6 +206,19 @@ export function createDroneMesh(skin = 'drone') {
         const fuselage = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.65, 5.2), panelMat);
         fuselage.castShadow = true;
         visualGroup.add(fuselage);
+
+        // Side air intakes + forward canards for aggressive supersonic silhouette
+        [-0.82, 0.82].forEach(x => {
+            const intake = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.42, 2.1), panelMat);
+            intake.position.set(x, -0.05, -0.4);
+            const canard = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.09, 0.75), accentMat);
+            canard.position.set(x * 1.45, 0.02, -1.9);
+            canard.rotation.y = x > 0 ? -0.35 : 0.35;
+            const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.38, 0.55, 10).rotateX(Math.PI / 2),
+                new THREE.MeshStandardMaterial({ color: 0x262c38, metalness: 0.92, roughness: 0.25 }));
+            nozzle.position.set(x * 0.44, 0, 2.65);
+            visualGroup.add(intake, canard, nozzle);
+        });
 
         // Glass cockpit canopy
         const canopy = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.5, 1.9), glassMat);
@@ -315,13 +348,30 @@ export function createDroneMesh(skin = 'drone') {
         const discMat = new THREE.MeshBasicMaterial({ color: 0x00f2fe, transparent: true, opacity: 0.24 });
         const bladeMat = new THREE.MeshBasicMaterial({ color: 0xd9f9ff, transparent: true, opacity: 0.78 });
 
+        const shroudGeo = new THREE.TorusGeometry(0.96, 0.075, 6, 18).rotateX(Math.PI / 2);
+        const shroudMat = new THREE.MeshStandardMaterial({ color: 0x3b455e, metalness: 0.8, roughness: 0.3 });
         [[1.25, 0.3, 1.25], [-1.25, 0.3, 1.25], [1.25, 0.3, -1.25], [-1.25, 0.3, -1.25]].forEach(pos => {
             const rGroup = new THREE.Group();
             rGroup.position.set(pos[0], pos[1], pos[2]);
             rGroup.add(new THREE.Mesh(rotorGeo, discMat));
             rGroup.add(new THREE.Mesh(bladeGeo, bladeMat));
+            rGroup.add(new THREE.Mesh(shroudGeo, shroudMat));
             visualGroup.add(rGroup);
             rotors.push(rGroup);
+        });
+
+        // Forward gimbal camera pod & twin rear stabilizer fins
+        const camPod = new THREE.Mesh(new THREE.SphereGeometry(0.28, 10, 8), shroudMat);
+        camPod.position.set(0, -0.2, -1.18);
+        const camLens = new THREE.Mesh(new THREE.CircleGeometry(0.14, 10), ledCyan);
+        camLens.position.set(0, -0.2, -1.45);
+        camLens.rotation.y = Math.PI;
+        visualGroup.add(camPod, camLens);
+        [-0.78, 0.78].forEach(x => {
+            const fin = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.55, 0.9), carbonMat);
+            fin.position.set(x, 0.42, 0.85);
+            fin.rotation.z = x > 0 ? -0.25 : 0.25;
+            visualGroup.add(fin);
         });
 
         const thr = new THREE.Mesh(new THREE.ConeGeometry(0.32, 1.45, 6).rotateX(Math.PI / 2),

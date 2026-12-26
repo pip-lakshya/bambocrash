@@ -1283,6 +1283,13 @@ canvas {
     font-size: 0.72rem;
 }
 
+/* Hide keyboard-only controls hint on phones & touch devices */
+@media (pointer: coarse), (hover: none) {
+    .controls-hint {
+        display: none !important;
+    }
+}
+
 /* WORLD SELECTOR (The Festive Village / The World of Dark) */
 .world-selector {
     display: grid;

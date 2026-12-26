@@ -334,7 +334,44 @@ export function buildErodedTerrainGeometry({
     }
 
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+    // Attach fast bilinear world-space height lookup for accurate mountain collisions!
+    const finalHeights = new Float32Array(pos.count);
+    for (let i = 0; i < pos.count; i++) finalHeights[i] = pos.getY(i);
+    geo.userData.heightLookup = {
+        heights: finalHeights,
+        size,
+        segments,
+        worldSize
+    };
     return geo;
+}
+
+/**
+ * Sample eroded mountain/valley world-space Y at (wx, wz) matching the rendered terrain mesh.
+ */
+export function sampleErodedTerrainHeight(lookup, wx, wz) {
+    if (!lookup) return -999;
+    const { heights, size, segments, worldSize } = lookup;
+    const half = worldSize * 0.5;
+    const u = (wx + half) / worldSize;
+    const v = (wz + half) / worldSize;
+    if (u < 0 || u > 1 || v < 0 || v > 1) return -999;
+
+    const fx = u * segments;
+    const fz = v * segments;
+    const ix = Math.min(segments - 1, Math.max(0, Math.floor(fx)));
+    const iz = Math.min(segments - 1, Math.max(0, Math.floor(fz)));
+    const tx = fx - ix;
+    const tz = fz - iz;
+
+    const i00 = iz * size + ix;
+    const h00 = heights[i00];
+    const h10 = heights[i00 + 1];
+    const h01 = heights[i00 + size];
+    const h11 = heights[i00 + size + 1];
+
+    return h00 * (1 - tx) * (1 - tz) + h10 * tx * (1 - tz) + h01 * (1 - tx) * tz + h11 * tx * tz;
 }
 
 /**

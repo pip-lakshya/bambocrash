@@ -338,9 +338,12 @@ const settingWorld = document.getElementById('setting-world');
 const worldBtns = document.querySelectorAll('.world-btn');
 let currentWorld = 'dark';
 
-function applyWorld(worldName) {
+function applyWorld(worldName, emitToRoom = false) {
     currentWorld = worldName === 'festive' ? 'festive' : 'dark';
     localStorage.setItem('bambocrash_world', currentWorld);
+    if (emitToRoom && socketManager?.roomCode) {
+        socketManager.setRoomWorld(currentWorld);
+    }
 
     worldBtns.forEach(btn => {
         btn.classList.toggle('active', btn.dataset.world === currentWorld);
@@ -395,11 +398,11 @@ function applyWorld(worldName) {
 worldBtns.forEach(btn => {
     btn.addEventListener('click', () => {
         audio.unlock();
-        applyWorld(btn.dataset.world);
+        applyWorld(btn.dataset.world, true);
     });
 });
 if (settingWorld) {
-    settingWorld.addEventListener('change', () => applyWorld(settingWorld.value));
+    settingWorld.addEventListener('change', () => applyWorld(settingWorld.value, true));
 }
 
 const savedWorld = localStorage.getItem('bambocrash_world') || 'dark';
@@ -767,7 +770,9 @@ socketManager.socket.on('roomJoined', (data) => {
     // Server is the sole authority: bots ONLY allowed in public rooms
     bots.setTargetCount(data.mode === 'public' ? (data.botCount || 0) : 0);
 
-    // Sync weather & destructibles from server
+    // Sync world, weather & destructibles from server (resetting stale towers from prior room)
+    arena.resetDestructibles();
+    if (data.world) applyWorld(data.world, false);
     if (data.weather) weather.setWeather(data.weather, data.wind);
     if (data.destructibles) {
         Object.entries(data.destructibles).forEach(([id, st]) => {
@@ -781,6 +786,10 @@ socketManager.socket.on('roomJoined', (data) => {
     } else {
         enterGameplay(data.skin || 'drone');
     }
+});
+
+socketManager.socket.on('worldUpdate', (data) => {
+    if (data?.world) applyWorld(data.world, false);
 });
 
 socketManager.socket.on('weatherUpdate', (data) => {
@@ -896,14 +905,14 @@ document.getElementById('btn-quick-play')?.addEventListener('click', () => {
     audio.unlock();
     showRoomError('');
     const { username, skin } = getMenuIdentity();
-    socketManager.quickPlay(username, skin);
+    socketManager.quickPlay(username, skin, currentWorld);
 });
 
 document.getElementById('btn-create-room')?.addEventListener('click', () => {
     audio.unlock();
     showRoomError('');
     const { username, skin } = getMenuIdentity();
-    socketManager.createRoom(username, skin);
+    socketManager.createRoom(username, skin, currentWorld);
 });
 
 document.getElementById('btn-show-join')?.addEventListener('click', () => {
@@ -1014,10 +1023,36 @@ function renderScene(dt = 0.016) {
     }
 }
 
+// Auto-FPS quality watchdog (auto-selects Medium/Low on mid-range phones if FPS drops below 28)
+let fpsSampleAccum = 0;
+let fpsSampleFrames = 0;
+let fpsAutoCheckCooldown = 4.0;
+
 function animate() {
     requestAnimationFrame(animate);
-    let dt = clock.getDelta();
-    if (dt > 0.08) dt = 0.08;
+    let rawDt = clock.getDelta();
+    const dt = rawDt > 0.08 ? 0.08 : rawDt;
+
+    if (player && !gamePaused && rawDt > 0 && rawDt < 0.25) {
+        if (fpsAutoCheckCooldown > 0) {
+            fpsAutoCheckCooldown -= rawDt;
+        } else {
+            fpsSampleAccum += rawDt;
+            fpsSampleFrames++;
+            if (fpsSampleAccum >= 2.5) {
+                const avgFps = fpsSampleFrames / fpsSampleAccum;
+                fpsSampleAccum = 0;
+                fpsSampleFrames = 0;
+                const currentQ = localStorage.getItem('bambocrash_graphics') || 'high';
+                if (avgFps < 28 && currentQ !== 'low') {
+                    const nextQ = currentQ === 'high' ? 'medium' : 'low';
+                    applyGraphicsQuality(nextQ);
+                    fpsAutoCheckCooldown = 6.0;
+                    console.log(`[AutoGfx] Avg ${avgFps.toFixed(1)} FPS -> switched quality to ${nextQ}`);
+                }
+            }
+        }
+    }
 
     arena.update(dt, camera);
     powerups.update(dt);

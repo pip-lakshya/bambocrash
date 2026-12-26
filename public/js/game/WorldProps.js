@@ -88,24 +88,32 @@ export class WorldProps {
             root.add(headGroup);
             segments.push(headGroup);
 
-            // Sweeping articulated dragon wings on chest segment
+            // Sweeping two-joint articulated dragon wings (shoulder + outer flapping wingtip)
             const buildDragonWing = (side) => {
                 const wPivot = new THREE.Group();
-                wPivot.position.set(side * 1.4, 0.6, 2.5);
+                wPivot.position.set(side * 1.15, 0.55, 5.2);
 
-                const arm = new THREE.Mesh(new THREE.BoxGeometry(11.0, 0.45, 0.7), hornMat);
-                arm.position.set(side * 5.5, 0, -0.6);
-                arm.rotation.y = side * -0.18;
+                const innerArm = new THREE.Mesh(new THREE.BoxGeometry(6.2, 0.48, 0.72), hornMat);
+                innerArm.position.set(side * 3.1, 0, -0.35);
+                const innerMembrane = new THREE.Mesh(new THREE.PlaneGeometry(6.6, 5.8), wingMat);
+                innerMembrane.position.set(side * 3.3, 0, 2.2);
+                innerMembrane.rotation.x = -Math.PI / 2;
 
-                const membrane = new THREE.Mesh(new THREE.PlaneGeometry(13.5, 6.2), wingMat);
-                membrane.position.set(side * 6.8, 0, 2.2);
-                membrane.rotation.x = -Math.PI / 2;
-                membrane.rotation.z = side * -0.22;
+                const outerPivot = new THREE.Group();
+                outerPivot.position.set(side * 6.0, 0, -0.2);
+                const outerArm = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.36, 0.54), hornMat);
+                outerArm.position.set(side * 3.6, 0, -0.4);
+                outerArm.rotation.y = side * -0.18;
+                const outerMembrane = new THREE.Mesh(new THREE.PlaneGeometry(7.8, 4.9), wingMat);
+                outerMembrane.position.set(side * 3.8, 0, 1.8);
+                outerMembrane.rotation.x = -Math.PI / 2;
+                outerMembrane.rotation.z = side * -0.18;
+                const tip = new THREE.Mesh(new THREE.ConeGeometry(1.4, 4.8, 4).rotateZ(side * -Math.PI / 2), wingMat);
+                tip.position.set(side * 7.8, 0.05, 0.25);
 
-                const tip = new THREE.Mesh(new THREE.ConeGeometry(1.6, 5.2, 4).rotateZ(side * -Math.PI / 2), wingMat);
-                tip.position.set(side * 13.8, 0.1, 0.2);
-
-                wPivot.add(arm, membrane, tip);
+                outerPivot.add(outerArm, outerMembrane, tip);
+                wPivot.add(innerArm, innerMembrane, outerPivot);
+                wPivot.userData.outerPivot = outerPivot;
                 return wPivot;
             };
 
@@ -113,29 +121,63 @@ export class WorldProps {
             const wingR = buildDragonWing(1);
             root.add(wingL, wingR);
 
-            // Undulating spine segments with glowing ember dorsal spines
-            for (let s = 1; s < segCount; s++) {
-                const t = s / segCount;
-                const r = THREE.MathUtils.lerp(2.2, 0.55, t);
-                const body = new THREE.Mesh(new THREE.OctahedronGeometry(r, 0), scaleMat);
-                const spine = new THREE.Mesh(new THREE.ConeGeometry(r * 0.4, r * 1.7, 4), eyeMat);
-                spine.position.y = r * 1.1;
-                const segGroup = new THREE.Group();
-                segGroup.position.z = s * 3.8;
-                segGroup.add(body, spine);
-                root.add(segGroup);
-                segments.push(segGroup);
+            // ONE continuous connected serpentine body + tapering tail (zero gaps!)
+            const bodyLen = 36;
+            const bodyGeo = new THREE.CylinderGeometry(1.0, 1.0, bodyLen, 10, 22, false);
+            bodyGeo.rotateX(Math.PI / 2); // Align along +Z (head at z=0, tail at z=+36)
+            bodyGeo.translate(0, 0, bodyLen * 0.5);
+
+            const bPos = bodyGeo.attributes.position;
+            const basePositions = Float32Array.from(bPos.array);
+            for (let i = 0; i < bPos.count; i++) {
+                const z = basePositions[i * 3 + 2];
+                const t = Math.max(0, Math.min(1, z / bodyLen));
+                // Muscular neck -> wide chest around wings -> sleek tapering tail
+                const chestBulge = Math.exp(-Math.pow((t - 0.16) / 0.12, 2)) * 1.45;
+                const radius = Math.max(0.18, 1.55 * (1 - Math.pow(t, 0.85)) + chestBulge);
+                const x = basePositions[i * 3] * radius;
+                const y = basePositions[i * 3 + 1] * radius * 0.92;
+                basePositions[i * 3] = x;
+                basePositions[i * 3 + 1] = y;
+                bPos.setXYZ(i, x, y, z);
+            }
+            bodyGeo.computeVertexNormals();
+
+            const bodyMesh = new THREE.Mesh(bodyGeo, scaleMat);
+            root.add(bodyMesh);
+
+            // Dorsal glowing ember spine fins hugging the continuous body
+            const spineMeshes = [];
+            for (let s = 1; s < 10; s++) {
+                const t = s / 10;
+                const z = t * (bodyLen - 3);
+                const size = THREE.MathUtils.lerp(1.35, 0.42, t);
+                const fin = new THREE.Mesh(new THREE.ConeGeometry(size * 0.42, size * 1.85, 4), eyeMat);
+                fin.position.set(0, size * 1.25 + (t < 0.28 ? 0.6 : 0.1), z);
+                fin.rotation.x = -0.35;
+                root.add(fin);
+                spineMeshes.push({ mesh: fin, baseZ: z, baseY: fin.position.y, t });
             }
 
-            // Glowing barbed tail tip
-            const tail = new THREE.Mesh(new THREE.ConeGeometry(0.95, 4.8, 4).rotateX(Math.PI / 2), eyeMat);
-            tail.position.z = segCount * 3.8 + 1.8;
+            // Glowing barbed tail spade smoothly attached to the end of the body
+            const tail = new THREE.Mesh(new THREE.ConeGeometry(1.15, 5.0, 4).rotateX(Math.PI / 2), eyeMat);
+            tail.position.z = bodyLen + 1.4;
             root.add(tail);
-            segments.push(tail);
 
             root.scale.setScalar(cfg.scale);
             this.darkGroup.add(root);
-            this.dragons.push({ root, wingL, wingR, segments, cfg });
+            this.dragons.push({
+                root,
+                wingL,
+                wingR,
+                headGroup,
+                bodyMesh,
+                basePositions,
+                bodyLen,
+                spineMeshes,
+                tail,
+                cfg
+            });
         }
 
         // 7 Smaller circling Abyssal Wyverns / Shadow Phoenixes
@@ -286,17 +328,38 @@ export class WorldProps {
                 d.root.lookAt(nx, ny, nz);
                 d.root.rotateY(Math.PI);
 
-                // Powerful slow wingbeat
-                const flap = Math.sin(this.time * 3.1 + phase) * 0.58;
+                // Two-joint smooth dragon wingbeat (outer wingtip lags naturally behind shoulder)
+                const wingPhase = this.time * 2.9 + phase;
+                const flap = Math.sin(wingPhase) * 0.52;
+                const outerLag = Math.sin(wingPhase - 0.85) * 0.46;
                 d.wingL.rotation.z = flap;
                 d.wingR.rotation.z = -flap;
+                d.wingL.userData.outerPivot.rotation.z = outerLag;
+                d.wingR.userData.outerPivot.rotation.z = -outerLag;
 
-                // Serpentine spine wave
-                for (let s = 1; s < d.segments.length; s++) {
-                    const seg = d.segments[s];
-                    seg.position.x = Math.sin(this.time * 3.8 - s * 0.55 + phase) * (0.45 + s * 0.22);
-                    seg.position.y = Math.cos(this.time * 3.0 - s * 0.45 + phase) * (0.35 + s * 0.16);
+                // Continuous sinusoidal slither wave along the single connected body & tail
+                const attr = d.bodyMesh.geometry.attributes.position;
+                const arr = attr.array;
+                const base = d.basePositions;
+                const invLen = 1 / d.bodyLen;
+                for (let i = 0; i < arr.length; i += 3) {
+                    const bz = base[i + 2];
+                    const t = Math.max(0, Math.min(1, bz * invLen));
+                    const waveAmp = t * 3.2;
+                    arr[i] = base[i] + Math.sin(this.time * 3.4 - t * 6.2 + phase) * waveAmp;
+                    arr[i + 1] = base[i + 1] + Math.cos(this.time * 2.6 - t * 5.0 + phase) * (waveAmp * 0.45);
                 }
+                attr.needsUpdate = true;
+
+                // Move dorsal spines & barbed tail tip cleanly along the exact same curve
+                for (const sp of d.spineMeshes) {
+                    const amp = sp.t * 3.2;
+                    sp.mesh.position.x = Math.sin(this.time * 3.4 - sp.t * 6.2 + phase) * amp;
+                    sp.mesh.position.y = sp.baseY + Math.cos(this.time * 2.6 - sp.t * 5.0 + phase) * (amp * 0.45);
+                }
+                d.tail.position.x = Math.sin(this.time * 3.4 - 6.2 + phase) * 3.2;
+                d.tail.position.y = Math.cos(this.time * 2.6 - 5.0 + phase) * 1.44;
+                d.tail.rotation.y = Math.cos(this.time * 3.4 - 6.2 + phase) * 0.35;
             }
 
             // Animate circling Abyssal Wyverns
